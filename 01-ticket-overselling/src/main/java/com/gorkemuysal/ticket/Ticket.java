@@ -10,14 +10,17 @@ public class Ticket {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    Long id;
+    private Long id;
 
     @Column(nullable = false)
-    Long eventId;
+    private Long eventId;
 
-    Instant soldAt;
+    private Instant soldAt;
 
-    Ticket(Long eventId){
+    protected Ticket() {
+    }
+
+    public Ticket(Long eventId){
         this.eventId = eventId;
         soldAt = Instant.now();
     }
