@@ -34,10 +34,11 @@ public class OversellingTest {
         ticketRepository.deleteAll();
         eventRepository.deleteAll();
         eventId = eventRepository.save(new Event("Concert", CAPACITY)).getId();
+        services.values().forEach(TicketService::resetMetrics);
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"naive" , "atomic" , "pessimistic" , "optimistic"})          // yeni yöntem eklendikçe buraya eklenecek
+    @ValueSource(strings = {"naive" , "atomic" , "pessimistic" , "optimistic" , "serializable"})          // yeni yöntem eklendikçe buraya eklenecek
     void shouldNotSellMoreThanCapacity(String strategy) throws InterruptedException {
         TicketService service = services.get(strategy);
 
@@ -75,8 +76,8 @@ public class OversellingTest {
         long tickets = ticketRepository.countByEventId(eventId);
         int remaining = eventRepository.findById(eventId).orElseThrow().getRemaining();
 
-        System.out.printf("%-12s %5d ms | success=%d soldOut=%d unexpected=%d | tickets=%d remaining=%d%n",
-                strategy, elapsedMs, success.get(), soldOut.get(), unexpected.size(), tickets, remaining);
+        System.out.printf("%-12s %5d ms | success=%d soldOut=%d unexpected=%d | tickets=%d remaining=%d | retries=%d%n",
+                strategy, elapsedMs, success.get(), soldOut.get(), unexpected.size(), tickets, remaining, service.retries());
         unexpected.stream().limit(3).forEach(Throwable::printStackTrace);
 
         assertThat(finished).as("all requests finished in time").isTrue();
