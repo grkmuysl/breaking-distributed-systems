@@ -8,12 +8,12 @@ public class Event {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    Long id ;
+    private Long id;
 
-    String name;
+    private String name;
 
     @Column(nullable = false)
-    int remaining;
+    private int remaining;
 
     protected Event(){
 
