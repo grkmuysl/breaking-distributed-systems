@@ -37,7 +37,7 @@ public class OversellingTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"naive" , "atomic" , "pessimistic"})          // yeni yöntem eklendikçe buraya eklenecek
+    @ValueSource(strings = {"naive" , "atomic" , "pessimistic" , "optimistic"})          // yeni yöntem eklendikçe buraya eklenecek
     void shouldNotSellMoreThanCapacity(String strategy) throws InterruptedException {
         TicketService service = services.get(strategy);
 

@@ -15,6 +15,9 @@ public class Event {
     @Column(nullable = false)
     private int remaining;
 
+    @Version
+    private Long version;
+
     protected Event(){
 
     }

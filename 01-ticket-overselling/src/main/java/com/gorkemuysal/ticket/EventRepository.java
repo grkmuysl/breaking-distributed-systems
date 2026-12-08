@@ -17,4 +17,8 @@ public interface EventRepository extends JpaRepository<Event , Long> {
     @Query("select e from Event e where e.id = :id")
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000"))
     Optional<Event> findByIdForUpdate(@Param("id") Long id);
+
+    @Modifying
+    @Query("update Event e set e.remaining = :remaining where e.id = :id")
+    int updateRemaining(@Param("id") Long id, @Param("remaining") int remaining);
 }
