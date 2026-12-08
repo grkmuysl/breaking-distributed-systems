@@ -28,7 +28,7 @@ public class NaiveTicketService implements TicketService {
             throw new SoldOutException(eventId);
         }
 
-        event.decrementRemaining();
+        eventRepository.updateRemaining(eventId, event.getRemaining() - 1);
         ticketRepository.save(new Ticket(eventId));
     }
 }
