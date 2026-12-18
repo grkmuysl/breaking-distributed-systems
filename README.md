@@ -4,7 +4,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | # | Proje | Problem | Durum |
 |---|-------|---------|-------|
 | 01 | [ticket-overselling](01-ticket-overselling) | Lost update, overselling | ✅ |
-| 02 | transfer-deadlock | Deadlock | ⏳ |
+| 02 | [transfer-deadlock](02-transfer-deadlock) | Deadlock, write skew, ledger | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -14,3 +14,9 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - 4 düzeltmenin hepsi doğru çalıştı. En hızlısı tek bir **atomik UPDATE** (`... WHERE remaining > 0`) oldu; tek satıra yoğun yükte optimistic locking istek başına ~1.4 retry yaptı.
 - Kural: tek SQL'e sığıyorsa atomik UPDATE, arada mantık ve sık çakışma varsa pessimistic, nadir çakışmada optimistic, çok satıra bağlı kurallarda (write skew) SERIALIZABLE.
 - [Detaylar ve ölçümler →](01-ticket-overselling/README.md)
+
+### 02 · Transfer Deadlock
+- Önce gönderen, sonra alıcıyı `FOR UPDATE` ile kilitlemek, 100 zıt yönlü transferde **~90 deadlock** üretti ve ~30 sn sürdü: Postgres her deadlock'u ancak 1 sn'lik `deadlock_timeout`'tan sonra çözüyor. Toplam para hiç değişmedi; deadlock veriyi bozmuyor, işlemi başarısız yapıyor.
+- Kilitleri **hesap ID'sine göre sıralı** almak deadlock'u sıfıra indirdi ve aynı işi ~200 kat hızlı (~0,16 sn) yaptı.
+- Bakiyeyi kayıtların toplamı yapan **ledger**'da kilitlenecek bakiye satırı yok; kilit kaldırılınca 100 TL'lik hesaptan 13–16 kez 10 TL çekilebildi (write skew). Mutabakat sorguları bunu yakalamadı: "defter tutarlı" ile "kurallara uyuldu" ayrı kontroller.
+- [Detaylar ve ölçümler →](02-transfer-deadlock/README.md)
