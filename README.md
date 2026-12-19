@@ -5,6 +5,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 |---|-------|---------|-------|
 | 01 | [ticket-overselling](01-ticket-overselling) | Lost update, overselling | ✅ |
 | 02 | [transfer-deadlock](02-transfer-deadlock) | Deadlock, write skew, ledger | ✅ |
+| 03 | [kafka-ordering](03-kafka-ordering) | Sıralama, consumer group, offset commit | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -20,3 +21,9 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - Kilitleri **hesap ID'sine göre sıralı** almak deadlock'u sıfıra indirdi ve aynı işi ~200 kat hızlı (~0,16 sn) yaptı.
 - Bakiyeyi kayıtların toplamı yapan **ledger**'da kilitlenecek bakiye satırı yok; kilit kaldırılınca 100 TL'lik hesaptan 13–16 kez 10 TL çekilebildi (write skew). Mutabakat sorguları bunu yakalamadı: "defter tutarlı" ile "kurallara uyuldu" ayrı kontroller.
 - [Detaylar ve ölçümler →](02-transfer-deadlock/README.md)
+
+### 03 · Kafka Ordering
+- Sıra Kafka'da **partition başına** garanti; key'siz mesajlar 3 paralel consumer'da 300 olaydan 60'ının sırasını bozdu, `orderId`'yi key yapmak sıfıra indirdi. Sürpriz: varsayılan *sticky partitioner* küçük yükte key'siz mesajların hepsini tek partition'a yazdığı için "6 partition + key yok" tek başına hiçbir şeyi bozmadı.
+- Partition sayısı paralel consumer sayısının üst sınırı: 6 partition'a 8 consumer koyunca 2'si boşta kaldı. `close()` çağırmadan ölen consumer'ın partition'ları **45 sn** (`session.timeout.ms`) sahipsiz kaldı; shutdown hook + `wakeup()` ile rebalance hemen geldi.
+- Kayıp auto-commit'ten değil, **işlemeyi bitirmeden commit etmekten** geliyor: önce commit → 50 kayıp, auto-commit + işi thread pool'a devretmek → 750 kayıp, önce işle sonra commit → 0 kayıp ama 50 çift işleme. Doğru seçim at-least-once + idempotent consumer.
+- [Detaylar ve ölçümler →](03-kafka-ordering/README.md)
