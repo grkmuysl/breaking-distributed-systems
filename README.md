@@ -6,6 +6,8 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | 01 | [ticket-overselling](01-ticket-overselling) | Lost update, overselling | ✅ |
 | 02 | [transfer-deadlock](02-transfer-deadlock) | Deadlock, write skew, ledger | ✅ |
 | 03 | [kafka-ordering](03-kafka-ordering) | Sıralama, consumer group, offset commit | ✅ |
+| 04 | broker-crash-lab | acks, ISR, `min.insync.replicas`, idempotent producer | 📖 teorik |
+| 05 | [outbox-registration](05-outbox-registration) | Dual write, transactional outbox, SKIP LOCKED, CDC | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -27,3 +29,15 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - Partition sayısı paralel consumer sayısının üst sınırı: 6 partition'a 8 consumer koyunca 2'si boşta kaldı. `close()` çağırmadan ölen consumer'ın partition'ları **45 sn** (`session.timeout.ms`) sahipsiz kaldı; shutdown hook + `wakeup()` ile rebalance hemen geldi.
 - Kayıp auto-commit'ten değil, **işlemeyi bitirmeden commit etmekten** geliyor: önce commit → 50 kayıp, auto-commit + işi thread pool'a devretmek → 750 kayıp, önce işle sonra commit → 0 kayıp ama 50 çift işleme. Doğru seçim at-least-once + idempotent consumer.
 - [Detaylar ve ölçümler →](03-kafka-ordering/README.md)
+
+### 04 · Broker Crash Lab (teorik)
+- Uygulamadım, teorik çalıştım. `acks=all` tek başına yetmez: ISR'de yalnızca lider kalmışsa "hepsi" = 1 replica olur; `min.insync.replicas=2` bu durumda yazmayı reddedip kaybı hataya çevirir.
+- Kafka 3.0+'da `acks=all` ve idempotent producer varsayılan; retry kaynaklı duplicate'leri tek producer oturumu içinde engelliyor.
+- Kafka'nın exactly-once'ı yalnızca Kafka → Kafka akışlarını kapsıyor; veritabanına yazan bir consumer'da Kafka commit'i ile DB yazması yine iki ayrı işlem.
+
+### 05 · Outbox Registration
+- Dual write iki yönde de bozuk: önce DB → `send()` asenkron olduğu için commit'ten sonra ölen Kafka **sessiz kayıp** yarattı; önce Kafka → DB yazılmadan çökünce var olmayan kullanıcıya e-posta gitti.
+- Outbox (kullanıcı + olay aynı transaction'da) kaybı bitirdi: Kafka dondurulmuşken kayıt 20 ms'de döndü, olay Kafka dönünce gitti. Ama publisher gönderip işaretlemeden çökünce aynı olay **2 kez** gitti: outbox at-least-once, consumer yine idempotent olmalı.
+- İki publisher aynı anda 50 olayın **50'sini de** iki kez gönderdi; `FOR UPDATE SKIP LOCKED` sıfıra indirdi (bedeli: paralel publisher'da sıra bozulabilir).
+- 1M yayınlanmış satırda publisher sorgusu her turda ~100 MB okudu (43 ms); `DELETE` VACUUM'a kadar işe yaramadı. Kısmi index (`WHERE published_at IS NULL`) 0.01 ms'ye indirdi; eski satırları parça parça silen bir temizlik job'ı ekledim. Debezium (CDC) varsayılan ayarla polling'den yavaş çıktı (505 vs 227 ms), ayarla 23 ms.
+- [Detaylar ve ölçümler →](05-outbox-registration/README.md)
