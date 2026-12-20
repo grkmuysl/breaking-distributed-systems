@@ -8,6 +8,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | 03 | [kafka-ordering](03-kafka-ordering) | Sıralama, consumer group, offset commit | ✅ |
 | 04 | broker-crash-lab | acks, ISR, `min.insync.replicas`, idempotent producer | 📖 teorik |
 | 05 | [outbox-registration](05-outbox-registration) | Dual write, transactional outbox, SKIP LOCKED, CDC | ✅ |
+| 06 | [loyalty-points](06-loyalty-points) | Idempotent consumer, inbox, Idempotency-Key, DLT | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -41,3 +42,10 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - İki publisher aynı anda 50 olayın **50'sini de** iki kez gönderdi; `FOR UPDATE SKIP LOCKED` sıfıra indirdi (bedeli: paralel publisher'da sıra bozulabilir).
 - 1M yayınlanmış satırda publisher sorgusu her turda ~100 MB okudu (43 ms); `DELETE` VACUUM'a kadar işe yaramadı. Kısmi index (`WHERE published_at IS NULL`) 0.01 ms'ye indirdi; eski satırları parça parça silen bir temizlik job'ı ekledim. Debezium (CDC) varsayılan ayarla polling'den yavaş çıktı (505 vs 227 ms), ayarla 23 ms.
 - [Detaylar ve ölçümler →](05-outbox-registration/README.md)
+
+### 06 · Loyalty Points
+- Consumer DB commit'inden sonra, offset commit'inden önce çökünce mesaj tekrar geldi ve tek sipariş **20 puan** getirdi. Inbox (`processed_messages`, puanla aynı transaction'da) ve `UNIQUE(order_id)` ledger ikisi de 10'da tuttu.
+- Fark: aynı sipariş **yeni bir `eventId`** ile tekrar yayınlanınca inbox 20 verdi, ledger 10. Inbox mesajı, ledger iş olayını tanıyor; doğal bir iş anahtarı varsa işlemi kendisi idempotent yapmak daha sağlam.
+- `Idempotency-Key` için "bak → işle → kaydet" sırayla gelen retry'da çalıştı ama **aynı anda** gelen iki istekte 60 puan düştü. Key'i işlemden önce ve aynı transaction'da `INSERT` etmek (PK kilit gibi) ikinci isteği bekletip aynı yanıtı döndürdü.
+- Bozuk mesaj: sınırsız retry partition'ı tıkadı, Spring varsayılanı 10 denemeden sonra mesajı **sessizce atladı**. Sınırlı retry + kalıcı hataları doğrudan DLT'ye göndermek hattı açtı ve mesajı sebebiyle birlikte sakladı.
+- [Detaylar ve ölçümler →](06-loyalty-points/README.md)
