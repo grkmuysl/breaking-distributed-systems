@@ -9,6 +9,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | 04 | broker-crash-lab | acks, ISR, `min.insync.replicas`, idempotent producer | 📖 teorik |
 | 05 | [outbox-registration](05-outbox-registration) | Dual write, transactional outbox, SKIP LOCKED, CDC | ✅ |
 | 06 | [loyalty-points](06-loyalty-points) | Idempotent consumer, inbox, Idempotency-Key, DLT | ✅ |
+| 07 | [hotel-booking](07-hotel-booking) | Choreography saga, telafi, semantic lock | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -49,3 +50,10 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - `Idempotency-Key` için "bak → işle → kaydet" sırayla gelen retry'da çalıştı ama **aynı anda** gelen iki istekte 60 puan düştü. Key'i işlemden önce ve aynı transaction'da `INSERT` etmek (PK kilit gibi) ikinci isteği bekletip aynı yanıtı döndürdü.
 - Bozuk mesaj: sınırsız retry partition'ı tıkadı, Spring varsayılanı 10 denemeden sonra mesajı **sessizce atladı**. Sınırlı retry + kalıcı hataları doğrudan DLT'ye göndermek hattı açtı ve mesajı sebebiyle birlikte sakladı.
 - [Detaylar ve ölçümler →](06-loyalty-points/README.md)
+
+### 07 · Hotel Booking
+- Üç servise yayılan rezervasyonu olaylarla ilerleyen yerel transaction'lara böldüm (choreography saga); taşıma katmanı P5'in outbox'ı ve P6'nın inbox'ı. Rollback yok: ödeme reddedilince oda **telafi** ile geri veriliyor, sadece tamamlanmış adımlar telafi ediliyor.
+- Telafi yeni bir `eventId` ile tekrar gelince 1 odalı otelde **2 oda** göründü. "Sayıyı 1 artır" yerine "bu rezervasyonun blokesini kaldır" telafiyi idempotent yaptı.
+- Saga isolation sağlamıyor: Alice'in ödemesi sürerken gelen Bob reddedildi, Alice'in ödemesi düşünce oda **boş kaldı**. `HELD` durumunu **semantic lock** olarak kullanıp Bob'u bekletmek bunu çözdü.
+- "Bu rezervasyon şu an hangi adımda?" sorusunun tek bir cevap yeri yok; üç servisin logunu birleştirmek gerekti.
+- [Detaylar ve ölçümler →](07-hotel-booking/README.md)
