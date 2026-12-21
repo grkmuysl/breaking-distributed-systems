@@ -10,6 +10,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | 05 | [outbox-registration](05-outbox-registration) | Dual write, transactional outbox, SKIP LOCKED, CDC | ✅ |
 | 06 | [loyalty-points](06-loyalty-points) | Idempotent consumer, inbox, Idempotency-Key, DLT | ✅ |
 | 07 | [hotel-booking](07-hotel-booking) | Choreography saga, telafi, semantic lock | ✅ |
+| 08 | [trip-booking](08-trip-booking) | Orchestration saga, durum makinesi, timeout, pivot adım | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -57,3 +58,10 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - Saga isolation sağlamıyor: Alice'in ödemesi sürerken gelen Bob reddedildi, Alice'in ödemesi düşünce oda **boş kaldı**. `HELD` durumunu **semantic lock** olarak kullanıp Bob'u bekletmek bunu çözdü.
 - "Bu rezervasyon şu an hangi adımda?" sorusunun tek bir cevap yeri yok; üç servisin logunu birleştirmek gerekti.
 - [Detaylar ve ölçümler →](07-hotel-booking/README.md)
+
+### 08 · Trip Booking
+- Aynı problemi bu kez bir orkestratörle çözdüm: servisler sadece komut alıp cevap veriyor, sıra ve saga durumu tek yerde. "Şu an hangi adımda?" sorusunun cevabı P7'de üç servise dağılmıştı, burada tek satır.
+- Araç bulunamayınca otel ve uçuş **ters sırayla** iptal ediliyor. Orkestratör dursa da saga kaldığı yerden devam ediyor, çünkü durum tabloda, cevaplar Kafka'da, komutlar outbox'ta bekliyor.
+- Timeout "olmadı" değil **"bilmiyorum"** demek: susan oteli "ayırmadı" saymak sahipsiz bir rezervasyon bıraktı; ona da iptal göndermek sorunu çözdü.
+- Geri alınamayan bir adım (pivot) varsa öncekiler telafi edilebilir, sonrakiler başarana kadar tekrar denenebilir olmalı.
+- [Detaylar ve P7 karşılaştırması →](08-trip-booking/README.md)
