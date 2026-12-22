@@ -12,6 +12,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | 07 | [hotel-booking](07-hotel-booking) | Choreography saga, telafi, semantic lock | ✅ |
 | 08 | [trip-booking](08-trip-booking) | Orchestration saga, durum makinesi, timeout, pivot adım | ✅ |
 | 09 | [checkout-service](09-checkout-service) | Timeout, retry fırtınası, circuit breaker, bulkhead, mutabakat | ✅ |
+| 10 | [trip-tracing](10-trip-tracing) | Uçtan uca tracing, outbox ve trace context, traceId/sagaId logları, Grafana panosu | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -74,3 +75,10 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - Circuit breaker 5 hatadan sonra PSP'yi aramayı bıraktı (~500 ms → ~5 ms) ve müşteriye kesin bir **`NOT_CHARGED`** söyleyebildi. Bulkhead, timeout olmadan bile PSP'yi bekleyen thread'leri 5'te tuttu.
 - Ödeme PSP'den önce tabloya yazılıyor; mutabakat job'ı `UNKNOWN` ödemeleri PSP'ye sorup `PAID` ya da `NOT_CHARGED` yaptı, tekrar çekmeden.
 - [Detaylar ve ölçümler →](09-checkout-service/README.md)
+
+### 10 · Trip Tracing
+- P8'in saga'sına OpenTelemetry ekleyince tek bir seyahat **9 ayrı trace**'e bölündü: trace kimliği Kafka header'ında taşınıyordu ama outbox, mesajı müşterinin isteği bittikten sonra başka bir thread'de gönderiyor. `traceparent`'ı outbox satırına yazıp publisher'da devam etmek bunu tek trace'e indirdi.
+- Jaeger'da her span birkaç ms, seyahat ~1 sn: zamanın çoğu outbox'ta publisher'ın sırasını beklerken geçiyor (~680 ms). Aralığı 100 ms'den 10 ms'ye indirmek seyahati ~0,4 sn'ye düşürdü.
+- Her log satırına `traceId` ve `sagaId` ekledim. traceId ile arama 5 satır getirdi, sagaId ile 10: timeout ve telafi ayrı trace'lerde. Bir saga birden fazla trace'ten oluşabiliyor.
+- Saga süresi, telafi oranı, timeout ve consumer lag için Prometheus + Grafana panosu kurdum. Geri dönen sagalar daha az adım atmasına rağmen telafi mesajları yüzünden ~0,35 sn daha uzun sürüyor. Yolda Türkçe locale yüzünden `outcome="faıled"` yazan bir bug çıktı.
+- [Detaylar ve ölçümler →](10-trip-tracing/README.md)
