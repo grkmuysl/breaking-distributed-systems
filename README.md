@@ -11,6 +11,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | 06 | [loyalty-points](06-loyalty-points) | Idempotent consumer, inbox, Idempotency-Key, DLT | ✅ |
 | 07 | [hotel-booking](07-hotel-booking) | Choreography saga, telafi, semantic lock | ✅ |
 | 08 | [trip-booking](08-trip-booking) | Orchestration saga, durum makinesi, timeout, pivot adım | ✅ |
+| 09 | [checkout-service](09-checkout-service) | Timeout, retry fırtınası, circuit breaker, bulkhead, mutabakat | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -65,3 +66,11 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - Timeout "olmadı" değil **"bilmiyorum"** demek: susan oteli "ayırmadı" saymak sahipsiz bir rezervasyon bıraktı; ona da iptal göndermek sorunu çözdü.
 - Geri alınamayan bir adım (pivot) varsa öncekiler telafi edilebilir, sonrakiler başarana kadar tekrar denenebilir olmalı.
 - [Detaylar ve P7 karşılaştırması →](08-trip-booking/README.md)
+
+### 09 · Checkout Service
+- Timeout'suz bir PSP çağrısı 15 sn susunca 10 thread'in hepsi bekledi ve ödemeyle ilgisi olmayan `/ping` bile cevap alamadı. Timeout servisi kurtardı ama cevabı **"bilmiyorum"** yaptı: `504 UNKNOWN`.
+- Naif retry, cevabı kaybolan ödemeyi **2 kez** çekti; retry döngüsünün dışında bir kez üretilen `Idempotency-Key` 1'de tuttu.
+- Kapasitesi 10 olan PSP'ye 50 müşteri: sabit aralıklı retry **320 istek** gönderdi ve 10 müşteri ödeme yapamadı; exponential backoff + jitter 217 istekle 50'sini de geçirdi, bedeli daha uzun süre.
+- Circuit breaker 5 hatadan sonra PSP'yi aramayı bıraktı (~500 ms → ~5 ms) ve müşteriye kesin bir **`NOT_CHARGED`** söyleyebildi. Bulkhead, timeout olmadan bile PSP'yi bekleyen thread'leri 5'te tuttu.
+- Ödeme PSP'den önce tabloya yazılıyor; mutabakat job'ı `UNKNOWN` ödemeleri PSP'ye sorup `PAID` ya da `NOT_CHARGED` yaptı, tekrar çekmeden.
+- [Detaylar ve ölçümler →](09-checkout-service/README.md)
