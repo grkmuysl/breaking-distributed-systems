@@ -1,0 +1,20 @@
+package com.gorkemuysal.food.payment;
+
+import org.apache.kafka.clients.admin.NewTopic;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.TopicBuilder;
+
+@Configuration
+class KafkaTopics {
+
+    @Bean
+    NewTopic paymentCommands() {
+        return TopicBuilder.name("payment.commands").partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    NewTopic paymentEvents() {
+        return TopicBuilder.name("payment.events").partitions(3).replicas(1).build();
+    }
+}
