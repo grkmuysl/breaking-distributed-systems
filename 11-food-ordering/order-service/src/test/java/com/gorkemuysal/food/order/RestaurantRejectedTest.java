@@ -46,7 +46,7 @@ class RestaurantRejectedTest {
         // İptal ile "blokeyi kaldır" komutu birlikte yazılmış olmalı; ikinci kopya ikinci bir komut üretmemeli
         await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(3)).untilAsserted(() ->
                 assertThat(typesInOutbox(order.getId()))
-                        .containsExactly("AuthorizePayment", "ReleasePayment"));
+                        .containsExactlyInAnyOrder("AuthorizePayment", "ReleasePayment", "OrderCancelled"));
     }
 
     private List<String> typesInOutbox(UUID orderId) {

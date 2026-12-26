@@ -22,5 +22,8 @@ class OrderTimeoutJob {
         for (Order order : orders.findTop50ByStatusAndDeadlineBefore(OrderStatus.AWAITING_RESTAURANT, Instant.now())) {
             orderService.onRestaurantTimeout(order.getId());
         }
+        for (Order order : orders.findTop50ByStatusAndDeadlineBefore(OrderStatus.ACCEPTED, Instant.now())) {
+            orderService.onCourierTimeout(order.getId());
+        }
     }
 }

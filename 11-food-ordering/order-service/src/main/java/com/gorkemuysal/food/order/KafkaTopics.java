@@ -27,4 +27,20 @@ class KafkaTopics {
     NewTopic restaurantEvents() {
         return TopicBuilder.name("restaurant.events").partitions(3).replicas(1).build();
     }
+
+    @Bean
+    NewTopic courierCommands() {
+        return TopicBuilder.name("courier.commands").partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    NewTopic courierEvents() {
+        return TopicBuilder.name("courier.events").partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    NewTopic orderEvents() {
+        return TopicBuilder.name("order.events").partitions(3).replicas(1).build();
+    }
+
 }

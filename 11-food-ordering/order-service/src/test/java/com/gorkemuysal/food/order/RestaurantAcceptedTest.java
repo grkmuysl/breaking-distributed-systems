@@ -43,10 +43,10 @@ class RestaurantAcceptedTest {
                 assertThat(orders.findById(order.getId()).orElseThrow().getStatus())
                         .isEqualTo(OrderStatus.ACCEPTED));
 
-        // Kabul ile "tahsil et" komutu birlikte yazılmış olmalı; ikinci kopya ikinci bir komut üretmemeli
+        // Kabul ile "tahsil et" ve "kurye bul" komutları birlikte yazılmış olmalı; ikinci kopya yeni komut üretmemeli
         await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(3)).untilAsserted(() ->
                 assertThat(typesInOutbox(order.getId()))
-                        .containsExactly("AuthorizePayment", "CapturePayment"));
+                        .containsExactlyInAnyOrder("AuthorizePayment", "CapturePayment", "FindCourier", "OrderAccepted"));
     }
 
     private List<String> typesInOutbox(UUID orderId) {

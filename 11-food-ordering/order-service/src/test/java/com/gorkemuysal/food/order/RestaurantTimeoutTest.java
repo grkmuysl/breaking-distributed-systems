@@ -40,7 +40,7 @@ class RestaurantTimeoutTest {
 
         // İptal ile birlikte: ödemeye "blokeyi kaldır", restorana "fişi iptal et"
         assertThat(typesInOutbox(order.getId())).containsExactlyInAnyOrder(
-                "AuthorizePayment", "RequestRestaurantApproval", "ReleasePayment", "CancelTicket");
+                "AuthorizePayment", "RequestRestaurantApproval", "ReleasePayment", "CancelTicket", "OrderCancelled");
 
         // Restoranın geç gelen "kabul"ü siparişi canlandırmamalı, tahsilat da başlatmamalı
         publish("restaurant.events", "RestaurantAccepted", order.getId(), """

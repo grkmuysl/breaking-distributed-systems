@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.gorkemuysal.food.order.OrderEvents.*;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -19,12 +20,15 @@ public class OrderService {
     private final OrderRepository orders;
     private final Outbox outbox;
     private final Duration restaurantTimeout;
+    private final Duration courierTimeout;
 
     public OrderService(OrderRepository orders, Outbox outbox,
-                        @Value("${order.restaurant.timeout:5m}") Duration restaurantTimeout) {
+                        @Value("${order.restaurant.timeout:5m}") Duration restaurantTimeout,
+                        @Value("${order.courier.timeout:30m}") Duration courierTimeout) {
         this.orders = orders;
         this.outbox = outbox;
         this.restaurantTimeout = restaurantTimeout;
+        this.courierTimeout = courierTimeout;
     }
 
     // Sipariş ve "bloke et" komutu AYNI işlemde yazılır: ya ikisi birden kalıcı olur ya hiçbiri.
@@ -54,8 +58,9 @@ public class OrderService {
 
     @Transactional
     public void onPaymentDeclined(UUID orderId) {
-        // Kart reddedildi: restoran hiç haberdar olmadan sipariş iptal. Bloke yok, telafi edilecek bir şey yok.
-        if (orders.transition(orderId, OrderStatus.PAYMENT_PENDING, OrderStatus.CANCELLED) == 0) {
+        if (orders.transition(orderId, OrderStatus.PAYMENT_PENDING, OrderStatus.CANCELLED) == 1) {
+            announceCancelled(orderId, CancelReason.PAYMENT_DECLINED);
+        } else {
             log.info("order {} no longer waiting for payment, decline ignored", orderId);
         }
     }
@@ -64,7 +69,9 @@ public class OrderService {
     public void onPaymentFailed(UUID orderId) {
         // Ödeme sonucu öğrenilemedi, payment vazgeçti ve olası blokeyi kendisi kaldırıyor.
         // Restoran hiç haberdar olmadan sipariş iptal.
-        if (orders.transition(orderId, OrderStatus.PAYMENT_PENDING, OrderStatus.CANCELLED) == 0) {
+        if (orders.transition(orderId, OrderStatus.PAYMENT_PENDING, OrderStatus.CANCELLED) == 1) {
+            announceCancelled(orderId, CancelReason.PAYMENT_FAILED);
+        } else {
             log.info("order {} no longer waiting for payment, failure ignored", orderId);
         }
     }
@@ -74,6 +81,7 @@ public class OrderService {
         // İptal ve "blokeyi kaldır" komutu AYNI işlemde: biri yazılıp diğeri kaybolamaz.
         if (orders.transition(orderId, OrderStatus.AWAITING_RESTAURANT, OrderStatus.CANCELLED) == 1) {
             outbox.add("payment.commands", orderId, new ReleasePayment(orderId));
+            announceCancelled(orderId, CancelReason.RESTAURANT_REJECTED);
         } else {
             log.info("order {} no longer waiting for restaurant, rejection ignored", orderId);
         }
@@ -81,9 +89,12 @@ public class OrderService {
 
     @Transactional
     public void onRestaurantAccepted(UUID orderId) {
-        // Kabul ve "tahsil et" komutu AYNI işlemde. Bundan sonra sipariş iptal edilemez.
-        if (orders.transition(orderId, OrderStatus.AWAITING_RESTAURANT, OrderStatus.ACCEPTED) == 1) {
+        // Kabul, "tahsil et" ve "kurye bul" AYNI işlemde. Kurye saati de şimdi başlıyor.
+        // Bundan sonra müşteri iptal edemez; yalnızca kurye bulunamazsa sistem iptal eder.
+        if (orders.startWaitingForCourier(orderId, Instant.now().plus(courierTimeout)) == 1) {
             outbox.add("payment.commands", orderId, new CapturePayment(orderId));
+            outbox.add("courier.commands", orderId, new FindCourier(orderId));
+            outbox.add("order.events", orderId, new OrderAccepted(orderId, customerOf(orderId)));
         } else {
             log.info("order {} no longer waiting for restaurant, acceptance ignored", orderId);
         }
@@ -97,7 +108,58 @@ public class OrderService {
             // İptal ve iki telafi komutu AYNI işlemde
             outbox.add("payment.commands", orderId, new ReleasePayment(orderId));
             outbox.add("restaurant.commands", orderId, new CancelTicket(orderId));
+            announceCancelled(orderId, CancelReason.RESTAURANT_TIMEOUT);
             log.info("order {} cancelled: restaurant did not answer in {}", orderId, restaurantTimeout);
         }
+    }
+
+    @Transactional
+    public void onCourierAssigned(UUID orderId) {
+        // Şartlı geçiş: sipariş bu arada kurye bulunamadığı için iptal edildiyse kurye geri dönmez.
+        // (İptal anında kurye servisine CancelDelivery zaten gönderildi; kuryeyi o serbest bırakacak.)
+        if (orders.transition(orderId, OrderStatus.ACCEPTED, OrderStatus.COURIER_ASSIGNED) == 1) {
+            outbox.add("order.events", orderId, new OrderCourierAssigned(orderId, customerOf(orderId)));
+        } else {
+            log.info("order {} no longer waiting for courier, assignment ignored", orderId);
+        }
+    }
+
+    @Transactional
+    public void onDelivered(UUID orderId) {
+        // Şartlı geçiş: DELIVERED son durum, bundan sonra hiçbir yol siparişi değiştiremez
+        if (orders.transition(orderId, OrderStatus.COURIER_ASSIGNED, OrderStatus.DELIVERED) == 1) {
+            log.info("order {} delivered", orderId);
+            outbox.add("order.events", orderId, new OrderDelivered(orderId, customerOf(orderId)));
+            return;
+        }
+        if (orders.findById(orderId).orElseThrow().getStatus() == OrderStatus.CANCELLED) {
+            // Yemek, iptal edilmiş (ve parası iade edilmekte olan) bir siparişe teslim edildi.
+            // Otomatik bir düzeltme yok: iptal ve iade geri alınmaz, durumu bir insan karara bağlar.
+            log.error("order {} was delivered after it had been cancelled, needs manual review", orderId);
+        } else {
+            log.info("order {} not waiting for delivery, event ignored", orderId);
+        }
+    }
+
+    // OrderTimeoutJob çağırır: süresinde kurye bulunamadı.
+    @Transactional
+    public void onCourierTimeout(UUID orderId) {
+        if (orders.transition(orderId, OrderStatus.ACCEPTED, OrderStatus.CANCELLED) == 1) {
+            // İptal ve üç telafi komutu AYNI işlemde
+            outbox.add("payment.commands", orderId, new RefundPayment(orderId));
+            outbox.add("restaurant.commands", orderId, new CancelTicket(orderId));
+            outbox.add("courier.commands", orderId, new CancelDelivery(orderId));
+            announceCancelled(orderId, CancelReason.NO_COURIER);
+            log.info("order {} cancelled: no courier found in {}", orderId, courierTimeout);
+        }
+    }
+
+    // Müşteriye gidecek olay, durumu değiştiren işlemle AYNI işlemde yazılır: biri olup diğeri kaybolamaz
+    private void announceCancelled(UUID orderId, CancelReason reason) {
+        outbox.add("order.events", orderId, new OrderCancelled(orderId, customerOf(orderId), reason));
+    }
+
+    private String customerOf(UUID orderId) {
+        return orders.findById(orderId).orElseThrow().getCustomerId();
     }
 }

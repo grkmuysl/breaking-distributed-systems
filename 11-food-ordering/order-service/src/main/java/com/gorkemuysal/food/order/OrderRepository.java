@@ -24,6 +24,14 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             where o.id = :id and o.status = com.gorkemuysal.food.order.OrderStatus.PAYMENT_PENDING""")
     int startWaitingForRestaurant(UUID id, Instant deadline);
 
+    // Restoran kabul etti: yemek hazırlanırken kurye aranıyor, kurye için son tarih yazılır
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Order o set o.status = com.gorkemuysal.food.order.OrderStatus.ACCEPTED,
+                               o.deadline = :deadline
+            where o.id = :id and o.status = com.gorkemuysal.food.order.OrderStatus.AWAITING_RESTAURANT""")
+    int startWaitingForCourier(UUID id, Instant deadline);
+
     // Son tarihi geçmiş, hâlâ verilen durumda bekleyen siparişler
     List<Order> findTop50ByStatusAndDeadlineBefore(OrderStatus status, Instant now);
 }
