@@ -17,6 +17,7 @@ import java.util.concurrent.Executors;
 // "declined-card" müşterisinin kartını reddeder, diğerlerini onaylar.
 // "slow-bank" müşterisinde kararı hemen verir (para bloke edilir) ama İLK cevabı 5 saniye geciktirir.
 // "dead-bank" müşterisinin ödeme isteğine her seferinde 503 döner: sonuç hiç öğrenilemez.
+// "slow-capture" müşterisinin parasını İLK tahsilat isteğinde hemen çeker ama cevabı 5 saniye geciktirir.
 // "shaky-bank" müşterisinin blokesini kaldırma isteğine ilk seferde 503 döner, sonra kabul eder.
 // Aynı Idempotency-Key ile gelen isteğe ilk cevabı tekrar döner (gerçek ödeme sağlayıcıları gibi).
 public class FakeBank {
@@ -27,6 +28,8 @@ public class FakeBank {
     private final List<String> receivedKeys = new CopyOnWriteArrayList<>();
     private final Set<String> releasedAuthorizations = ConcurrentHashMap.newKeySet();
     private final Set<String> failedOnce = ConcurrentHashMap.newKeySet();
+    private final Set<String> captureKeysSeen = ConcurrentHashMap.newKeySet();
+    private final Map<String, Integer> chargesByAuthorization = new ConcurrentHashMap<>();
 
     public FakeBank() throws IOException {
         server = HttpServer.create(new InetSocketAddress(0), 0);
@@ -67,6 +70,23 @@ public class FakeBank {
             respond(exchange, 200, "{}");
         });
 
+        server.createContext("/captures", exchange -> {
+            String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            receivedKeys.add(key);
+            String authorization = body.replaceAll(".*\"authorization\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+
+            boolean firstTime = captureKeysSeen.add(key);
+            if (firstTime) {
+                chargesByAuthorization.merge(authorization, 1, Integer::sum);   // para gerçekten çekildi
+            }
+            String original = customerRequestByKey.getOrDefault(authorization, "");
+            if (firstTime && original.contains("slow-capture")) {
+                sleep(5000);   // çekildi, ama ilk cevap yolda gecikiyor
+            }
+            respond(exchange, 200, "{}");   // aynı anahtar tekrar gelirse: "zaten çektim", yeniden çekmez
+        });
+
         server.setExecutor(Executors.newCachedThreadPool());   // yavaş bir istek diğerlerini bekletmesin
         server.start();
     }
@@ -81,6 +101,11 @@ public class FakeBank {
 
     public Set<String> releasedAuthorizations() {
         return releasedAuthorizations;
+    }
+
+    // Bu bloke için müşteriden kaç kez para çekildi
+    public int chargesFor(String authorization) {
+        return chargesByAuthorization.getOrDefault(authorization, 0);
     }
 
     private static void respond(HttpExchange exchange, int code, String json) throws IOException {

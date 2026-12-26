@@ -38,4 +38,12 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
                                  p.attempts = 0, p.nextAttemptAt = :now
             where p.orderId = :orderId and p.status = :from""")
     int startRelease(UUID orderId, PaymentStatus from, Instant now);
+
+    // Tahsilat işini başlat: durum CAPTURING olur, ilk deneme hemen yapılır.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Payment p set p.status = com.gorkemuysal.food.payment.PaymentStatus.CAPTURING,
+                                 p.attempts = 0, p.nextAttemptAt = :now
+            where p.orderId = :orderId and p.status = :from""")
+    int startCapture(UUID orderId, PaymentStatus from, Instant now);
 }

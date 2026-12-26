@@ -143,4 +143,38 @@ class PaymentService {
         log.warn("release for order {} not confirmed after attempt {}, next in {}",
                 payment.getOrderId(), payment.getAttempts() + 1, wait);
     }
+
+    @Transactional
+    void capture(String messageKey, CapturePayment command) {
+        if (!inbox.firstTime(messageKey)) {
+            log.info("duplicate {} ignored", messageKey);
+            return;
+        }
+        // release gibi: kararı kaydet, bankayla PendingPaymentJob konuşsun.
+        if (payments.startCapture(command.orderId(), PaymentStatus.AUTHORIZED, Instant.now()) == 0) {
+            log.warn("payment for order {} is not AUTHORIZED, capture ignored", command.orderId());
+        }
+    }
+
+    // PendingPaymentJob çağırır: tahsil et, onaylanana kadar aralıklarla tekrarla. Son tarih YOK:
+    // restoran yemeği yapmaya başladı, blokeyi kaldırıp vazgeçmek doğru olmaz.
+    void retryCapture(Payment payment) {
+        if (bank.capture("authorize-" + payment.getOrderId(), payment.getAmountKurus())) {
+            tx.executeWithoutResult(status ->
+                    payments.transition(payment.getOrderId(), PaymentStatus.CAPTURING, PaymentStatus.CAPTURED));
+            return;
+        }
+        int attempt = payment.getAttempts() + 1;
+        Duration wait = backoff.multipliedBy(1L << Math.min(attempt, 6));
+        tx.executeWithoutResult(status -> payments.scheduleNextAttempt(
+                payment.getOrderId(), PaymentStatus.CAPTURING, Instant.now().plus(wait)));
+        if (attempt >= 10) {
+            // Uzun süredir başarısız: bir insanın bakması gerek (alarm buraya bağlanır)
+            log.error("capture for order {} still failing after {} attempts, needs attention",
+                    payment.getOrderId(), attempt);
+        } else {
+            log.warn("capture for order {} not confirmed after attempt {}, next in {}",
+                    payment.getOrderId(), attempt, wait);
+        }
+    }
 }

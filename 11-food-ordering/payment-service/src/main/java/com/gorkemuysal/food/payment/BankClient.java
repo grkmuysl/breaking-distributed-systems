@@ -68,4 +68,22 @@ class BankClient {
             return false;
         }
     }
+
+    // Bloke edilen parayı tahsil et. Anahtar bloke anahtarından türer: aynı bloke için her tahsilat
+    // isteği aynı anahtarı taşır, banka ikinciyi yeni bir çekim saymaz.
+    // false: banka onaylamadı ya da cevap gelmedi; daha sonra aynı anahtarla tekrar denenmeli.
+    boolean capture(String authorizationKey, long amountKurus) {
+        try {
+            http.post().uri("/captures")
+                    .header("Idempotency-Key", "capture-" + authorizationKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("authorization", authorizationKey, "amountKurus", amountKurus))
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (ResourceAccessException | HttpServerErrorException e) {
+            log.warn("bank capture not confirmed for {}: {}", authorizationKey, e.getMessage());
+            return false;
+        }
+    }
 }
