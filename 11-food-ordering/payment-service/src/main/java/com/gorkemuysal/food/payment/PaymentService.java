@@ -160,8 +160,8 @@ class PaymentService {
     // restoran yemeği yapmaya başladı, blokeyi kaldırıp vazgeçmek doğru olmaz.
     void retryCapture(Payment payment) {
         if (bank.capture("authorize-" + payment.getOrderId(), payment.getAmountKurus())) {
-            tx.executeWithoutResult(status ->
-                    payments.transition(payment.getOrderId(), PaymentStatus.CAPTURING, PaymentStatus.CAPTURED));
+            // Tahsilat bitti. Bu arada iade istendiyse iade de bu işlemde başlar.
+            tx.executeWithoutResult(status -> payments.finishCapture(payment.getOrderId(), Instant.now()));
             return;
         }
         int attempt = payment.getAttempts() + 1;
@@ -174,6 +174,47 @@ class PaymentService {
                     payment.getOrderId(), attempt);
         } else {
             log.warn("capture for order {} not confirmed after attempt {}, next in {}",
+                    payment.getOrderId(), attempt, wait);
+        }
+    }
+
+    @Transactional
+    void refund(String messageKey, RefundPayment command) {
+        if (!inbox.firstTime(messageKey)) {
+            log.info("duplicate {} ignored", messageKey);
+            return;
+        }
+        UUID orderId = command.orderId();
+        Instant now = Instant.now();
+        // Paranın o anki durumuna göre karar veriyoruz. Her adım şartlı: yalnızca biri tutar.
+        if (payments.startRelease(orderId, PaymentStatus.AUTHORIZED, now) == 1) {
+            log.info("order {} not captured yet, releasing hold instead of refund", orderId);   // daha ucuz
+        } else if (payments.requestRefund(orderId) == 1) {
+            log.info("capture for order {} in flight, refund will start when it completes", orderId);
+        } else if (payments.startRefund(orderId, PaymentStatus.CAPTURED, now) == 1) {
+            log.info("refund started for order {}", orderId);
+        } else {
+            log.info("nothing to refund for order {}", orderId);
+        }
+    }
+
+    // PendingPaymentJob çağırır: iade et, onaylanana kadar aralıklarla tekrarla.
+    // Son tarih YOK: müşterinin parası geri dönmeden bu iş bitmez.
+    void retryRefund(Payment payment) {
+        if (bank.refund("authorize-" + payment.getOrderId(), payment.getAmountKurus())) {
+            tx.executeWithoutResult(status ->
+                    payments.transition(payment.getOrderId(), PaymentStatus.REFUNDING, PaymentStatus.REFUNDED));
+            return;
+        }
+        int attempt = payment.getAttempts() + 1;
+        Duration wait = backoff.multipliedBy(1L << Math.min(attempt, 6));
+        tx.executeWithoutResult(status -> payments.scheduleNextAttempt(
+                payment.getOrderId(), PaymentStatus.REFUNDING, Instant.now().plus(wait)));
+        if (attempt >= 10) {
+            log.error("refund for order {} still failing after {} attempts, needs attention",
+                    payment.getOrderId(), attempt);
+        } else {
+            log.warn("refund for order {} not confirmed after attempt {}, next in {}",
                     payment.getOrderId(), attempt, wait);
         }
     }

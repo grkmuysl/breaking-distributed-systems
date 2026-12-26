@@ -7,5 +7,7 @@ public enum PaymentStatus {
     RELEASING,    // blokeyi kaldırmaya karar verdik, banka henüz "kaldırdım" demedi
     RELEASED,     // banka blokeyi kaldırdığını onayladı
     CAPTURING,    // tahsil etmeye karar verdik, banka henüz "tahsil ettim" demedi
-    CAPTURED      // banka parayı tahsil ettiğini onayladı
+    CAPTURED,     // banka parayı tahsil ettiğini onayladı
+    REFUNDING,    // iade etmeye karar verdik, banka henüz "iade ettim" demedi
+    REFUNDED      // banka parayı müşteriye geri verdiğini onayladı
 }

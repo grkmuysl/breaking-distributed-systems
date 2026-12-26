@@ -38,5 +38,10 @@ class PendingPaymentJob {
                 PaymentStatus.CAPTURING, Instant.now())) {
             paymentService.retryCapture(payment);
         }
+
+        for (Payment payment : payments.findTop50ByStatusAndNextAttemptAtBeforeOrderByNextAttemptAtAsc(
+                PaymentStatus.REFUNDING, Instant.now())) {
+            paymentService.retryRefund(payment);
+        }
     }
 }

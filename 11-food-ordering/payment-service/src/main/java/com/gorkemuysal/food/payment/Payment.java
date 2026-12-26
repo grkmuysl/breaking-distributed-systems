@@ -22,6 +22,8 @@ public class Payment {
     private int attempts;           // PENDING iken bankaya kaç kez yeniden soruldu
     private Instant nextAttemptAt;  // PENDING ise bir sonraki deneme ne zaman
 
+    private boolean refundRequested; // tahsilat sürerken iade istendi: tahsilat bitince iade başlatılacak
+
     private Instant createdAt;
 
     protected Payment() {
@@ -45,4 +47,5 @@ public class Payment {
     public int getAttempts() { return attempts; }
     public Instant getNextAttemptAt() { return nextAttemptAt; }
     public Instant getCreatedAt() { return createdAt; }
+    public boolean isRefundRequested() { return refundRequested; }
 }

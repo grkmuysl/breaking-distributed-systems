@@ -30,6 +30,8 @@ public class FakeBank {
     private final Set<String> failedOnce = ConcurrentHashMap.newKeySet();
     private final Set<String> captureKeysSeen = ConcurrentHashMap.newKeySet();
     private final Map<String, Integer> chargesByAuthorization = new ConcurrentHashMap<>();
+    private final Set<String> refundKeysSeen = ConcurrentHashMap.newKeySet();
+    private final Map<String, Integer> refundsByAuthorization = new ConcurrentHashMap<>();
 
     public FakeBank() throws IOException {
         server = HttpServer.create(new InetSocketAddress(0), 0);
@@ -87,6 +89,18 @@ public class FakeBank {
             respond(exchange, 200, "{}");   // aynı anahtar tekrar gelirse: "zaten çektim", yeniden çekmez
         });
 
+        server.createContext("/refunds", exchange -> {
+            String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            receivedKeys.add(key);
+            String authorization = body.replaceAll(".*\"authorization\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+
+            if (refundKeysSeen.add(key)) {
+                refundsByAuthorization.merge(authorization, 1, Integer::sum);   // para müşteriye geri döndü
+            }
+            respond(exchange, 200, "{}");   // aynı anahtar tekrar gelirse: "zaten iade ettim"
+        });
+
         server.setExecutor(Executors.newCachedThreadPool());   // yavaş bir istek diğerlerini bekletmesin
         server.start();
     }
@@ -106,6 +120,11 @@ public class FakeBank {
     // Bu bloke için müşteriden kaç kez para çekildi
     public int chargesFor(String authorization) {
         return chargesByAuthorization.getOrDefault(authorization, 0);
+    }
+
+    // Bu bloke için müşteriye kaç kez iade yapıldı
+    public int refundsFor(String authorization) {
+        return refundsByAuthorization.getOrDefault(authorization, 0);
     }
 
     private static void respond(HttpExchange exchange, int code, String json) throws IOException {

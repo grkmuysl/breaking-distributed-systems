@@ -46,4 +46,30 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
                                  p.attempts = 0, p.nextAttemptAt = :now
             where p.orderId = :orderId and p.status = :from""")
     int startCapture(UUID orderId, PaymentStatus from, Instant now);
+
+    // İade işini başlat: durum REFUNDING olur, ilk deneme hemen yapılır.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Payment p set p.status = com.gorkemuysal.food.payment.PaymentStatus.REFUNDING,
+                                 p.attempts = 0, p.nextAttemptAt = :now
+            where p.orderId = :orderId and p.status = :from""")
+    int startRefund(UUID orderId, PaymentStatus from, Instant now);
+
+    // Tahsilat sürerken iade istendi: not düş. Tahsilat bitince iade başlatılacak.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Payment p set p.refundRequested = true
+            where p.orderId = :orderId and p.status = com.gorkemuysal.food.payment.PaymentStatus.CAPTURING""")
+    int requestRefund(UUID orderId);
+
+    // Banka tahsilatı onayladı. İade notu varsa doğrudan REFUNDING'e geç, yoksa CAPTURED.
+    // Notu okumak ve durumu değiştirmek TEK bir UPDATE: ikisinin arasına başka bir işlem giremez.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Payment p set p.status = case when p.refundRequested = true
+                                                 then com.gorkemuysal.food.payment.PaymentStatus.REFUNDING
+                                                 else com.gorkemuysal.food.payment.PaymentStatus.CAPTURED end,
+                                 p.attempts = 0, p.nextAttemptAt = :now
+            where p.orderId = :orderId and p.status = com.gorkemuysal.food.payment.PaymentStatus.CAPTURING""")
+    int finishCapture(UUID orderId, Instant now);
 }

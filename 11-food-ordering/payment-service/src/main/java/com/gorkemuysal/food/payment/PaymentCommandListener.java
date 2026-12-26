@@ -36,6 +36,8 @@ class PaymentCommandListener {
                     json.readValue(record.value(), ReleasePayment.class));
             case "CapturePayment" -> paymentService.capture(messageKey,
                     json.readValue(record.value(), CapturePayment.class));
+            case "RefundPayment" -> paymentService.refund(messageKey,
+                    json.readValue(record.value(), RefundPayment.class));
             default -> log.warn("unknown command type {} for {}, skipped", type, record.key());
         }
     }

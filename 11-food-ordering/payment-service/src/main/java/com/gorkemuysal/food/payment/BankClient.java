@@ -86,4 +86,22 @@ class BankClient {
             return false;
         }
     }
+
+    // Tahsil edilen parayı müşteriye geri ver. Anahtar bloke anahtarından türer: aynı sipariş için
+    // her iade isteği aynı anahtarı taşır, banka ikinciyi yeni bir iade saymaz.
+    // false: banka onaylamadı ya da cevap gelmedi; daha sonra aynı anahtarla tekrar denenmeli.
+    boolean refund(String authorizationKey, long amountKurus) {
+        try {
+            http.post().uri("/refunds")
+                    .header("Idempotency-Key", "refund-" + authorizationKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("authorization", authorizationKey, "amountKurus", amountKurus))
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (ResourceAccessException | HttpServerErrorException e) {
+            log.warn("bank refund not confirmed for {}: {}", authorizationKey, e.getMessage());
+            return false;
+        }
+    }
 }
