@@ -23,6 +23,9 @@ public class Order {
 
     private Instant createdAt;
 
+    // Şu anki bekleme durumunun son tarihi (ör. restoran en geç ne zamana kadar cevap vermeli). Yoksa null.
+    private Instant deadline;
+
     protected Order() {
     }
 
@@ -42,4 +45,5 @@ public class Order {
     public long getTotalKurus() { return totalKurus; }
     public OrderStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getDeadline() { return deadline; }
 }

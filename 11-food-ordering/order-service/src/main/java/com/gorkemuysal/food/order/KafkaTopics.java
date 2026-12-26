@@ -22,4 +22,9 @@ class KafkaTopics {
     NewTopic restaurantCommands() {
         return TopicBuilder.name("restaurant.commands").partitions(3).replicas(1).build();
     }
+
+    @Bean
+    NewTopic restaurantEvents() {
+        return TopicBuilder.name("restaurant.events").partitions(3).replicas(1).build();
+    }
 }
