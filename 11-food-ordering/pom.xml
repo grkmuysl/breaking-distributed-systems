@@ -24,5 +24,7 @@
         <module>restaurant-service</module>
         <module>courier-service</module>
         <module>notification-service</module>
+        <!-- En sonda: diğer modüllerin jar'larını kullanır -->
+        <module>system-tests</module>
     </modules>
 </project>
