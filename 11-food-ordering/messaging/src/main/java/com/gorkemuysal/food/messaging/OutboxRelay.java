@@ -25,6 +25,11 @@ class OutboxRelay {
                     event.getTopic(), event.getAggregateId().toString(), event.getPayload());
             record.headers().add("type", event.getType().getBytes(StandardCharsets.UTF_8));
 
+            // Mesaj yazıldığı andaki izleme bağlamı: dinleyen servis aynı trace'e devam eder
+            if (event.getTraceparent() != null) {
+                record.headers().add("traceparent", event.getTraceparent().getBytes(StandardCharsets.UTF_8));
+            }
+
             // Kafka "aldım" diyene kadar bekle. Hata olursa döngü burada kırılır,
             // kalan zarflar sırasını bozmadan bir sonraki turda denenir.
             kafka.send(record).join();

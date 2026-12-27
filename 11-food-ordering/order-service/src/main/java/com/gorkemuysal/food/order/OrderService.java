@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.gorkemuysal.food.order.OrderEvents.*;
+import com.gorkemuysal.food.messaging.TraceContexts;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -22,12 +23,14 @@ public class OrderService {
     private final Outbox outbox;
     private final Duration restaurantTimeout;
     private final Duration courierTimeout;
+    private final TraceContexts traces;
 
-    public OrderService(OrderRepository orders, Outbox outbox,
+    public OrderService(OrderRepository orders, Outbox outbox, TraceContexts traces,
                         @Value("${order.restaurant.timeout:5m}") Duration restaurantTimeout,
                         @Value("${order.courier.timeout:30m}") Duration courierTimeout) {
         this.orders = orders;
         this.outbox = outbox;
+        this.traces = traces;
         this.restaurantTimeout = restaurantTimeout;
         this.courierTimeout = courierTimeout;
     }
@@ -35,7 +38,7 @@ public class OrderService {
     // Sipariş ve "bloke et" komutu AYNI işlemde yazılır: ya ikisi birden kalıcı olur ya hiçbiri.
     @Transactional
     public Order place(String customerId, String restaurantId, List<OrderLine> lines) {
-        Order order = orders.save(new Order(customerId, restaurantId, lines));
+        Order order = orders.save(new Order(customerId, restaurantId, lines, traces.current()));
         outbox.add("payment.commands", order.getId(),
                 new AuthorizePayment(order.getId(), customerId, order.getTotalKurus()));
         return order;

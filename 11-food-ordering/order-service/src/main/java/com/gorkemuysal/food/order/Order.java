@@ -35,10 +35,14 @@ public class Order {
     // Şu anki bekleme durumunun son tarihi (ör. restoran en geç ne zamana kadar cevap vermeli). Yoksa null.
     private Instant deadline;
 
+    // Siparişin verildiği andaki izleme bağlamı (W3C traceparent). Zamanlayıcı bu siparişle ilgili
+    // bir iş yaptığında (ör. süre doldu, iptal) aynı trace'e devam etsin diye saklanır. Yoksa null.
+    private String traceparent;
+
     protected Order() {
     }
 
-    public Order(String customerId, String restaurantId, List<OrderLine> lines) {
+    public Order(String customerId, String restaurantId, List<OrderLine> lines , String traceparent) {
         this.id = UUID.randomUUID();
         this.customerId = customerId;
         this.restaurantId = restaurantId;
@@ -46,6 +50,7 @@ public class Order {
         this.totalKurus = lines.stream().mapToLong(OrderLine::lineTotalKurus).sum();
         this.status = OrderStatus.PAYMENT_PENDING;
         this.createdAt = Instant.now();
+        this.traceparent = traceparent;
     }
 
     public UUID getId() { return id; }
@@ -56,4 +61,5 @@ public class Order {
     public OrderStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getDeadline() { return deadline; }
+    public String getTraceparent() { return traceparent; }
 }

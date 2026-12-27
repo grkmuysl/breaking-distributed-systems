@@ -13,10 +13,12 @@ public class Outbox {
 
     private final OutboxEventRepository events;
     private final JsonMapper json;
+    private final TraceContexts traces;
 
-    Outbox(OutboxEventRepository events, JsonMapper json) {
+    Outbox(OutboxEventRepository events, JsonMapper json, TraceContexts traces) {
         this.events = events;
         this.json = json;
+        this.traces = traces;
     }
 
     // MANDATORY: çağıran bir işlemin içinde olmak zorunda. İşlem yoksa hata fırlatır,
@@ -24,6 +26,6 @@ public class Outbox {
     @Transactional(propagation = Propagation.MANDATORY)
     public void add(String topic, UUID aggregateId, Object message) {
         String type = message.getClass().getSimpleName();
-        events.save(new OutboxEvent(topic, aggregateId, type, json.writeValueAsString(message)));
+        events.save(new OutboxEvent(topic, aggregateId, type, json.writeValueAsString(message), traces.current()));
     }
 }
