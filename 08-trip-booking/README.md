@@ -1,12 +1,12 @@
 # 08 · Trip Booking (orchestration saga)
 
-Bir seyahat paketi: uçuş + otel + araç + ödeme. P7'de her servis kendi sırasını biliyordu; burada sırayı bilen tek yer **orkestratör**. Servislere komut gönderiyor, cevabı bekliyor, saga'nın durumunu kendi tablosunda (`trip_sagas`) tutuyor.
+Uçuş, otel, araç ve ödemeden oluşan bir seyahat paketi. Bir önceki projede (07 · Hotel Booking) her servis bir sonraki adımı kendisi tetikliyordu; burada adımların sırasını bilen tek yer **orkestratör**. Orkestratör servislere komut gönderiyor, cevaplarını bekliyor ve saga'nın durumunu kendi tablosunda (`trip_sagas`) tutuyor.
 
 Orkestratörü bir seyahat acentesi çalışanı gibi düşünüyorum: havayolunu arıyor, "ayırdım" cevabını deftere yazıyor, sonra oteli arıyor.
 
 **Konular:** orchestration, durum makinesi, ters sırayla telafi, kalıcı saga durumu, timeout, pivot adım
 
-> **Sadeleştirme:** Orkestratör ve dört servis tek uygulamada, ayrı paketlerde; sadece Kafka üzerinden konuşuyorlar. Mesajlaşma P5'in outbox'ı ve P6'nın inbox'ı, tablolar ortak.
+> **Sadeleştirme:** Orkestratör ve dört servis tek uygulamada, ayrı paketlerde duruyor ve yalnızca Kafka üzerinden konuşuyorlar. Mesajlar transactional outbox ile gönderiliyor ve inbox ile tekrarlara karşı korunuyor; outbox ve inbox tabloları ortak.
 
 ## Çalıştırma
 
@@ -30,9 +30,9 @@ src/main/java/com/gorkemuysal/trip
 └── messaging               ← Command, Reply, outbox, inbox
 ```
 
-İki topic var: `trip-commands` (orkestratör → servisler) ve `trip-replies` (servisler → orkestratör).
+İki topic var: orkestratörün servislere komut gönderdiği `trip-commands` ve servislerin orkestratöre cevap verdiği `trip-replies`.
 
-**Olay ile komut farkı:** P7'deki `ROOM_RESERVED` "oldu bitti" diyordu. Buradaki `RESERVE FLIGHT` "bunu yap" diyor ve cevap bekliyor.
+**Olay ile komut farkı:** Bir olay (örneğin `ROOM_RESERVED`) olmuş bir şeyi duyurur ve kimin dinlediğiyle ilgilenmez. Bir komut (örneğin `RESERVE FLIGHT`) belirli bir servise "bunu yap" der ve cevap bekler.
 
 ## 1. Durum makinesi
 
@@ -45,7 +45,7 @@ STARTED → FLIGHT_RESERVED → HOTEL_RESERVED → CAR_RESERVED → COMPLETED
 
 (İlk adım olan uçuş "yok" derse geri alınacak bir şey olmadığı için `STARTED` doğrudan `FAILED` olabiliyor.)
 
-Durum sadece `moveTo` ile değişiyor ve izin verilmeyen geçişte exception fırlatıyor. Önemli olduğu yer: saga geri dönmeye başladıktan sonra gelen **geç bir cevap** onu tekrar ileri götüremiyor.
+Durum yalnızca `moveTo` metoduyla değişiyor ve izin verilmeyen bir geçişte exception fırlatılıyor. Bunun önemli olduğu yer şu: saga geri dönmeye başladıktan sonra gelen **geç bir cevap**, saga'yı tekrar ileri götüremiyor.
 
 ## 2. Telafi: ters sırayla
 
@@ -57,7 +57,7 @@ Araç bulunamayınca:
 [orchestrator] → CANCEL FLIGHT      [FLIGHT] → CANCEL OK        → FAILED
 ```
 
-Araç ayrılmadığı için iptal edilmiyor, ödeme de hiç alınmıyor. İptal "bu seyahatin rezervasyonunu sil" olduğu için kendiliğinden idempotent (P7'deki "sayıyı 1 artır"ın aksine).
+Araç ayrılmadığı için iptal edilmiyor, ödeme de hiç alınmıyor. İptal komutu "bu seyahatin rezervasyonunu sil" anlamına geldiği için kendiliğinden idempotent: iki kez çalışsa da sonuç aynı. "Boş oda sayısını 1 artır" gibi bir telafi ise iki kez çalışınca fazladan oda yaratırdı.
 
 ## 3. Orkestratör ortada durursa
 
@@ -69,52 +69,52 @@ Orkestratörün cevap dinleyicisini durdurup seyahat başlattım:
 | Gelen cevap | Kafka (`trip-replies`) | bekliyor |
 | Gönderilecek komut | outbox | bekliyor |
 
-Uçuş işini yaptı, saga 2 saniye boyunca `STARTED`'da kaldı, dinleyici açılınca kaldığı yerden devam edip tamamlandı. Bunun için ayrı bir "devam et" kodu gerekmedi: hiçbir bilgi bellekte değil.
+Uçuş servisi işini yaptı, saga 2 saniye boyunca `STARTED` durumunda kaldı ve dinleyici yeniden açılınca kaldığı yerden devam edip tamamlandı. Bunun için ayrı bir "kaldığın yerden devam et" kodu yazmak gerekmedi, çünkü hiçbir bilgi bellekte tutulmuyor.
 
-Test, process'i öldürmüyor, sadece dinleyiciyi durduruyor. Cevabın işlenmesi sırasındaki çökmede ise saga durumu, inbox ve outbox aynı transaction'da olduğu için ya hepsi yazılıyor ya hiçbiri.
+Test process'i öldürmüyor, yalnızca dinleyiciyi durduruyor. Bir cevap işlenirken çöküş olursa da sorun yok: saga durumu, inbox ve outbox aynı transaction'da yazıldığı için ya hepsi yazılıyor ya da hiçbiri.
 
 ## 4. Timeout: cevap yoksa "olmadı" değil "bilmiyorum"
 
-Otel kapalı, orkestratör 2 saniye bekleyip vazgeçiyor, sonra otel geri geliyor:
+Senaryo: otel servisi kapalı, orkestratör 2 saniye bekleyip vazgeçiyor, ardından otel servisi geri geliyor ve bekleyen komutu işliyor:
 
 | Vazgeçince | Otel dönünce |
 |---|---|
-| **Naif:** "cevap yok = ayırmadı", sadece uçuşu iptal et | Saga `FAILED` ama otelde **sahipsiz rezervasyon** ❌ |
-| **Doğru:** otele de `CANCEL` gönder | Otel ayırdı, hemen iptal etti ✅ |
+| **Naif:** cevap gelmediyse otel oda ayırmamış say ve yalnızca uçuşu iptal et | Saga `FAILED` ama otelde **sahipsiz bir rezervasyon** kaldı ❌ |
+| **Doğru:** cevap vermeyen otele de `CANCEL` gönder | Otel önce odayı ayırdı, ardından hemen iptal etti ✅ |
 
-(Naif hali ayrı bir kopyada denedim, repoda yok.)
+(Naif sürümü ayrı bir kopyada denedim, repoda yok.)
 
-Önceki projeler burada buluşuyor:
+Bu senaryonun doğru çalışması önceki konulara dayanıyor:
 
-- `RESERVE` ve `CANCEL` aynı key'e (`tripId`) sahip, yani aynı partition'da **sıralı** (P3). Ters gelselerdi önce boşa iptal eder, sonra odayı ayırırdı.
-- Cevap ile timeout aynı anda gelirse `@Version` birini kaybettiriyor (P1); kaybeden daha sonra güncel durumla tekrar deneniyor.
+- `RESERVE` ve `CANCEL` komutlarının key'i aynı (`tripId`), bu yüzden aynı partition'a düşüyorlar ve **sırayla** işleniyorlar. Sıraları ters olsaydı otel önce boşuna iptal eder, sonra odayı ayırırdı.
+- Cevap ile timeout aynı anda gelirse saga satırındaki `@Version` (optimistic locking) ikisinden birinin yazmasını reddediyor. Reddedilen taraf daha sonra güncel durumu okuyup yeniden deneniyor.
 
 ## 5. Pivot adım: ya geri alınamayan bir adım olsaydı?
 
-Bu projede yok, ama ödemeden sonra iptal edilemeyen bir "bileti kes" adımı olsaydı:
+Bu projede böyle bir adım yok, ama ödemeden sonra iptal edilemeyen bir "bileti kes" adımı olduğunu düşünelim:
 
 ```
 uçuş → otel → araç → ödeme  │  BİLETİ KES  │  e-posta gönder, puan ekle
 └──── compensatable ──────┘    └ pivot ┘     └──── retriable ────┘
 ```
 
-- **Compensatable:** telafisi var, geri alınabilir.
-- **Pivot:** dönüşü olmayan nokta. Başarılı olursa saga artık mutlaka tamamlanmalı.
-- **Retriable:** pivottan sonrası. Geri dönülemediği için başarana kadar tekrar denenir, bu yüzden idempotent olmalı.
+- **Compensatable (telafi edilebilir):** telafisi olan, geri alınabilen adımlar.
+- **Pivot:** dönüşü olmayan nokta. Bu adım başarılı olursa saga artık mutlaka tamamlanmalı.
+- **Retriable (tekrar denenebilir):** pivottan sonraki adımlar. Artık geri dönülemediği için başarana kadar tekrar denenirler, bu yüzden idempotent olmaları gerekir.
 
 Bilet adımının sonucuna göre:
 
 | Sonuç | Ne yapılır? |
 |---|---|
 | Kesin hata, kesilmedi | Geri dön, öncekileri telafi et |
-| Cevap yok | Geri **dönme**; aynı isteği idempotent şekilde tekrar dene. Kesilmişse ve parayı iade edersek müşteride bedava bilet kalır |
-| Kesildi | Sadece ileri |
+| Cevap yok | Geri **dönme**; aynı isteği idempotent şekilde tekrar dene. Bilet aslında kesilmişse ve parayı iade edersek, müşteri bileti bedavaya almış olur |
+| Kesildi | Yalnızca ileri gidilir |
 
-Tasarım kuralı: önce geri alınabilenler, sonra tek pivot, en son tekrar denenebilenler. Geri alınamayan işi "bloke et" (iptal edilebilir) ve "kesinleştir" (edilemez) diye ikiye bölmek de yaygın; kredi kartı provizyonu böyle çalışıyor.
+Tasarım kuralı: önce geri alınabilen adımlar, sonra tek bir pivot, en sonda da tekrar denenebilen adımlar gelmeli. Geri alınamayan bir işi "bloke et" (iptal edilebilir) ve "kesinleştir" (iptal edilemez) diye ikiye bölmek de yaygın bir yöntem; kredi kartı provizyonu böyle çalışıyor.
 
-## P7 ile karşılaştırma
+## Choreography ile karşılaştırma
 
-| | P7 choreography | P8 orchestration |
+| | Choreography (07 · Hotel Booking) | Orchestration (bu proje) |
 |---|---|---|
 | **Bağımlılık** | Servisler birbirinin olaylarını biliyor | Servisler sadece kendi komutunu biliyor; orkestratör hepsini biliyor |
 | **"Şu an hangi adımda?"** | Üç servisin logu ve tabloları | `trip_sagas`'ta tek satır |
@@ -126,19 +126,19 @@ Tasarım kuralı: önce geri alınabilenler, sonra tek pivot, en son tekrar dene
 
 ## Bilinen sınırlar
 
-- **Başarısız iptal ele alınmıyor.** Orkestratör `CANCEL` cevabının `success` alanına bakmadan bir önceki adıma geçiyor. Servisler şu an iptale hep "OK" dediği için görünmüyor; gerçekte tekrar deneme ve alarm gerekir.
-- **Timeout sadece ileri giderken var.** Servis hiç geri gelmezse saga `COMPENSATING`'de kalıyor ve önceki adımların iptali de bekliyor.
+- **Başarısız bir iptal ele alınmıyor.** Orkestratör, `CANCEL` cevabının `success` alanına bakmadan bir önceki adıma geçiyor. Servisler şu an iptale her zaman "OK" dediği için bu sorun görünmüyor; gerçek bir sistemde tekrar deneme ve alarm gerekir.
+- **Timeout yalnızca ileri giderken var.** Telafi sırasında bir servis hiç geri gelmezse saga `COMPENSATING` durumunda kalıyor ve önceki adımların iptali de bekliyor.
 
 ## Kendini test et
 
 **Saga ACID'in hangi harfini sağlamaz ve pratik sonucu ne?**
 
-**I (isolation).** Ara adımlar commit edildiği için başkaları yarım kalmış işi görüp ona göre karar verebiliyor. P7'de Bob, Alice'in kesinleşmemiş oda blokesini görüp reddedildi; Alice'in ödemesi düşünce oda boş kaldı. Çözümü uygulama seviyesinde: semantic lock (`HELD`).
+**I (isolation).** Ara adımlar tek tek commit edildiği için başkaları yarım kalmış bir işi görüp ona göre karar verebiliyor. Örneğin otel rezervasyonu projesinde Bob, Alice'in henüz kesinleşmemiş oda blokesini gördüğü için reddedildi; Alice'in ödemesi başarısız olunca oda boş kaldı. Çözümü uygulama seviyesinde: odanın "tutuluyor" (`HELD`) durumunu bir semantic lock olarak kullanıp Bob'u reddetmek yerine bekletmek.
 
 **Telafi adımı başarısız olursa ne yaparsın?**
 
-Tekrar denerim; telafiden vazgeçilemez, çünkü geri dönüşün geri dönüşü yok. Bunun için telafi idempotent olmalı. Denemeler de sonuç vermiyorsa sessizce sürdürmek yetmez: alarm ve elle müdahale gerekir (P6'daki DLT mantığı).
+Tekrar denerim. Telafiden vazgeçilemez, çünkü geri dönüşü de geri almanın bir yolu yok. Tekrar denemenin güvenli olması için telafinin idempotent olması gerekir. Denemeler yine de sonuç vermiyorsa sessizce denemeye devam etmek yetmez: bir alarm çalmalı ve biri elle müdahale etmeli. Bu, işlenemeyen mesajları bir dead letter topic'e ayırıp incelemeye benziyor.
 
 **Choreography ne zaman orchestration'dan daha iyi bir seçimdir?**
 
-Az adım varsa ve adımlar birbirine bağlı değilse. "Sipariş verildi" olayını duyup e-posta atan, puan ekleyen, rapor tutan servislerin sırası ve ortak telafisi yok; yeni bir dinleyici eklemek kimseyi etkilemiyor. Sıra, telafi ve timeout önemliyse, ya da akış takibi zorlaşacak kadar büyüdüyse orchestration.
+Adım sayısı az olduğunda ve adımlar birbirine bağlı olmadığında. Örneğin "sipariş verildi" olayını duyup e-posta atan, puan ekleyen ve rapor tutan servislerin bir sırası ya da ortak bir telafisi yok; yeni bir dinleyici eklemek diğerlerini etkilemiyor. Sıra, telafi ve timeout önemliyse ya da akış takibi zorlaşacak kadar büyüdüyse orchestration daha iyi bir seçim.

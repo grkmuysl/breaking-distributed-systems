@@ -1,6 +1,6 @@
 # 01 · Ticket Overselling
 
-100 koltuklu bir etkinlik için bilet satan tek bir servis. Aynı anda 500 istek geldiğinde **100'den fazla bilet satılabiliyor mu?** Önce bozdum, sonra 4 farklı yöntemle düzelttim ve ölçtüm.
+100 koltuklu bir etkinlik için bilet satan tek bir servis. Aynı anda 500 istek geldiğinde **100'den fazla bilet satılabiliyor mu?** Önce sistemi bilerek bozdum, sonra dört farklı yöntemle düzeltip her birini ölçtüm.
 
 **Konular:** transaction, isolation seviyeleri, lost update, pessimistic / optimistic locking, retry
 
@@ -44,10 +44,10 @@ src/test/java/.../ticket
 
 ## Test nasıl çalışıyor?
 
-- 500 görev, 64 thread'li bir `ExecutorService`'e verilir.
-- Hepsi bir `CountDownLatch(1)` önünde bekler, latch açılınca **aynı anda** başlar; ikinci bir `CountDownLatch(500)` hepsinin bitmesini bekler.
-- Bağlantı havuzu 10 bağlantı, yani aynı anda en fazla 10 transaction çalışır.
-- Doğrulanan kurallar (invariant'lar):
+- 500 satın alma görevi, 64 thread'li bir `ExecutorService`'e verilir.
+- Görevlerin hepsi bir `CountDownLatch(1)` önünde bekler ve latch açılınca **aynı anda** başlar. İkinci bir `CountDownLatch(500)`, test bitmeden önce hepsinin tamamlanmasını bekler.
+- Bağlantı havuzunda 10 bağlantı var, yani veritabanında aynı anda en fazla 10 transaction çalışır.
+- Test sonunda şu kurallar (invariant'lar) doğrulanır:
   - `tickets <= 100` (kapasite aşılmamalı)
   - `tickets == 100 - remaining` (sayaç ile satışlar tutarlı)
   - `success == tickets` (başarılı dönen her istek gerçekten bir bilet)
@@ -55,7 +55,7 @@ src/test/java/.../ticket
 
 ## Yöntemler
 
-### 0. Naif: SELECT → kontrol → UPDATE ❌
+### 0. Naif: önce oku, kontrol et, sonra yaz ❌
 
 ```java
 Event event = eventRepository.findById(eventId)...;
@@ -63,7 +63,7 @@ if (event.getRemaining() <= 0) throw new SoldOutException(eventId);
 eventRepository.updateRemaining(eventId, event.getRemaining() - 1);   // "remaining = 9 yap"
 ```
 
-Veritabanına giden komut "1 azalt" değil, Java'da hesaplanmış **mutlak değer**: "9 yap". İki transaction aynı anda 10 okursa ikisi de "9 yap" der: 2 bilet satılır, sayaç 1 azalır. Kontrol (`if`) ile yazma arasında da durum değişebildiği için (check-then-act) kapasite kontrolü de işe yaramaz.
+Servis önce satırı okuyor (`SELECT`), kalan bilet olup olmadığını Java'da kontrol ediyor ve sonra yeni değeri yazıyor (`UPDATE`). Sorun şu: veritabanına giden komut "1 azalt" değil, Java'da hesaplanmış **mutlak bir değer**, yani "9 yap". İki transaction aynı anda 10 okursa ikisi de "9 yap" der; sonuçta 2 bilet satılır ama sayaç yalnızca 1 azalır. Ayrıca kontrol (`if`) ile yazma arasında başka bir transaction durumu değiştirebildiği için (check-then-act) kapasite kontrolü de koruma sağlamaz.
 
 ### 1. Atomik UPDATE ✅
 
@@ -81,7 +81,7 @@ Kontrol ve düşürme tek bir SQL ifadesinde. Postgres satırı UPDATE sırasın
 Optional<Event> findByIdForUpdate(Long id);
 ```
 
-Naif akışın aynısı, ama okurken satır kilitlenir. Diğer transaction'lar commit'e kadar `SELECT` satırında bekler, sonra güncel değeri okur. Retry yok, bekleme var.
+Akış naif sürümle aynı, tek fark okurken satırın kilitlenmesi. Diğer transaction'lar, kilidi tutan transaction commit edene kadar `SELECT` satırında bekler ve sonra güncel değeri okur. Bu yöntemde retry gerekmiyor; bedeli, transaction'ların sırayla beklemesi.
 
 ### 3. Optimistic lock: `@Version` + retry ✅
 
@@ -90,11 +90,11 @@ Naif akışın aynısı, ama okurken satır kilitlenir. Diğer transaction'lar c
 // UPDATE events SET remaining=?, version=6 WHERE id=? AND version=5   → 0 satır → exception
 ```
 
-Kilit yok. Çakışma yazma anında fark edilir (`ObjectOptimisticLockingFailureException`) ve işlem baştan denenir. Retry döngüsü **transaction'ın dışında**, her deneme `TransactionTemplate` ile yeni bir transaction; denemeler arasında 1–9 ms rastgele bekleme.
+Bu yöntemde kilit yok. Her satır bir `version` numarası taşıyor ve UPDATE yalnızca okunan version hâlâ aynıysa uygulanıyor. Arada başka biri satırı değiştirdiyse çakışma yazma anında fark ediliyor (`ObjectOptimisticLockingFailureException`) ve işlem baştan deneniyor. Retry döngüsü **transaction'ın dışında** duruyor: her deneme `TransactionTemplate` ile açılan yeni bir transaction ve denemeler arasında 1–9 ms rastgele bekleniyor.
 
 ### 4. `SERIALIZABLE` isolation + retry ✅
 
-Kodda kilit veya version yok, naif mantık aynen duruyor; doğruluk veritabanına bırakılıyor. Postgres, transaction'ların sırayla çalışmış gibi davranamayacağını fark ettiğinde birini `SQLState 40001` (`could not serialize access due to concurrent update`) ile iptal eder. Hata Hibernate/Spring katmanlarında farklı sınıflara sarılabildiği için exception zincirinde `40001` kodu aranıp retry ediliyor.
+Kodda kilit ya da version yok, naif mantık olduğu gibi duruyor; doğruluğu sağlamak veritabanına bırakılıyor. Postgres, transaction'ların sırayla çalışmış gibi davranamayacağını fark ettiğinde birini `SQLState 40001` (`could not serialize access due to concurrent update`) ile iptal eder. Hata Hibernate/Spring katmanlarında farklı sınıflara sarılabildiği için exception zincirinde `40001` kodu aranıp retry ediliyor.
 
 ## Sonuçlar
 
@@ -110,12 +110,12 @@ Kodda kilit veya version yok, naif mantık aynen duruyor; doğruluk veritabanın
 
 **Okuma:**
 
-- **Naif:** 500 isteğin hepsine bilet satıldı ama sayaç sadece ~53 azaldı, yani ~447 güncelleme kayboldu. `remaining` hiç eksiye düşmedi: lost update veride iz bırakmıyor.
-- **Atomic açık ara en hızlısı:** tek sorgu, veritabanına tek gidiş, retry yok.
-- **Pessimistic:** retry yok ama 500 istek tek satırın kilidi için sıraya giriyor ve kilit tutulurken 3 sorgu (SELECT, UPDATE, INSERT) çalışıyor.
-- **Optimistic:** ~700 retry, yani istek başına ~1.4 boşa giden transaction. Herkesin aynı satırı güncellediği bu senaryo optimistic locking'in en kötü durumu; çakışma nadir olsaydı retry ~0 olurdu.
-- **Serializable:** en yavaşı. Retry'a ek olarak Postgres çakışmaları tespit etmek için ek takip yapıyor ve tek satırlık bu senaryoda bunun bir getirisi yok.
-- Yöntemler arasındaki ~50–100 ms'lik farklar bu ölçekte gürültüyle aynı büyüklükte; sağlam olan sonuçlar doğruluk ve retry sayıları.
+- **Naif:** 500 isteğin hepsine bilet satıldı ama sayaç sadece ~53 azaldı, yani ~447 güncelleme kayboldu. `remaining` hiç eksiye düşmedi; lost update veride bir iz bırakmıyor.
+- **Atomic açık ara en hızlısı:** her satın alma tek bir sorgu ve veritabanına tek bir gidiş, üstelik hiç retry yok.
+- **Pessimistic:** retry yok, ama 500 istek tek satırın kilidi için sıraya giriyor ve kilit tutulduğu sürece üç sorgu (SELECT, UPDATE, INSERT) çalışıyor.
+- **Optimistic:** ~700 retry yaptı, yani istek başına ortalama ~1,4 transaction boşa gitti. Herkesin aynı satırı güncellediği bu senaryo optimistic locking için en kötü durum; çakışma nadir olsaydı retry sayısı sıfıra yakın olurdu.
+- **Serializable:** en yavaşı. Retry'ların yanında Postgres çakışmaları tespit etmek için ek takip yapıyor, ama tek satırlık bu senaryoda bu takip bir şey kazandırmıyor.
+- Yöntemler arasındaki ~50–100 ms'lik süre farkları bu ölçekte ölçüm gürültüsüyle aynı büyüklükte. Güvenilir sonuçlar doğruluk ve retry sayıları.
 
 ## Hangisi ne zaman?
 
@@ -133,15 +133,15 @@ Kodda kilit veya version yok, naif mantık aynen duruyor; doğruluk veritabanın
 - **Retry transaction'ın dışında olmalı.** Optimistic exception commit sırasında, metot döndükten sonra proxy içinde fırlar; aynı metodun içindeki `try/catch` yakalayamaz. Aynı sınıftan `this.method()` çağırmak da proxy'yi atlar (self-invocation). `TransactionTemplate` ikisini de çözüyor.
 - **Paylaşılan `TransactionTemplate` bean'inin isolation'ını değiştirme.** Serializable servis için kendi template'imi oluşturdum; yoksa optimistic servis de SERIALIZABLE çalışırdı.
 - **`jakarta.transaction.Transactional` yerine Spring'in `@Transactional`'ı.** `isolation` parametresi sadece Spring'inkinde var.
-- **Sınır koşulu:** `remaining < 0` yazınca 101. bilet satıldı (`remaining = -1`). Kilit doğru çalışıyordu, hata `if`'teydi.
-- **Executor exception'ları yutar.** Testte her exception yakalanıp türüne göre sayılıyor, `countDown()` `finally` içinde ve `await` her zaman timeout'lu.
+- **Sınır koşulu:** Kontrolde `remaining <= 0` yerine `remaining < 0` yazınca 101. bilet de satıldı ve sayaç `-1` oldu. Kilit doğru çalışıyordu, hata `if` koşulundaydı.
+- **Executor, görevlerin içindeki exception'ları sessizce yutar.** Bu yüzden testte her exception yakalanıp türüne göre sayılıyor, `countDown()` `finally` içinde çağrılıyor ve `await` her zaman bir timeout ile kullanılıyor; böylece bir hata testi sonsuza kadar bekletemiyor.
 
 ## Kendini test et
 
 **Lost update ile write skew arasındaki fark ne?**
 
 - **Lost update:** İki transaction **aynı satırı** okuyup **aynı satıra** yazar; sonra yazan öncekini ezer. (Bu projedeki naif servis.)
-- **Write skew:** İki transaction aynı veriyi okur ama **farklı satırlara** yazar. Kimse kimseyi ezmez; her biri tek başına kuralı korur, ikisi birlikte bozar. Örnek: "en az 1 nöbetçi doktor" kuralı varken Alice ve Bob aynı anda "nöbetçi sayısı 2, ben çıkabilirim" deyip kendi satırlarını günceller → 0 nöbetçi. Koltuk bazlı satışta "5 numaralı koltuk boş mu?" kontrolünden sonra iki ayrı INSERT de aynı problemdir; kilitlenecek satır olmadığı için `@Version` veya `FOR UPDATE` işe yaramaz, unique constraint veya SERIALIZABLE gerekir.
+- **Write skew:** İki transaction aynı veriyi okur ama **farklı satırlara** yazar. Kimse kimseyi ezmez; her biri tek başına kuralı korur, ikisi birlikte bozar. Örnek: "en az 1 nöbetçi doktor" kuralı varken Alice ve Bob aynı anda "nöbetçi sayısı 2, ben çıkabilirim" deyip kendi satırlarını günceller ve sonuçta hiç nöbetçi kalmaz. Koltuk bazlı satışta "5 numaralı koltuk boş mu?" kontrolünden sonra iki ayrı INSERT de aynı problemdir; kilitlenecek satır olmadığı için `@Version` veya `FOR UPDATE` işe yaramaz, unique constraint veya SERIALIZABLE gerekir.
 
 **`READ COMMITTED` hangisini engellemez?** İkisini de.
 
