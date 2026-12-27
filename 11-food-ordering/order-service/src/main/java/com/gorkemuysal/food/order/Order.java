@@ -8,7 +8,10 @@ import java.util.List;
 import java.util.UUID;
 
 @Entity
-@Table(name = "orders")   // "order" SQL'de ayrılmış kelime
+// "order" SQL'de ayrılmış kelime.
+// Idempotency anahtarı müşteri başına benzersiz: başka bir müşterinin aynı anahtarı benim siparişime hiç dokunmaz.
+// Bu kısıt asıl korumadır: aynı müşterinin aynı anahtarla aynı anda gelen iki isteğinden yalnızca biri yazabilir.
+@Table(name = "orders", uniqueConstraints = @UniqueConstraint(columnNames = {"customer_id", "idempotency_key"}))
 public class Order {
 
     @Id
@@ -40,9 +43,8 @@ public class Order {
     private String traceparent;
 
     // İstemcinin "Sipariş ver" basışına verdiği anahtar (Idempotency-Key başlığı). Aynı basışın tekrar denemeleri
-    // aynı anahtarı taşır. Benzersizlik kısıtı asıl korumadır: aynı anda gelen iki istekten yalnızca biri yazabilir.
+    // aynı anahtarı taşır. Benzersizlik kısıtı tablonun üstünde (müşteri + anahtar).
     // Anahtarsız (null) siparişler kısıta takılmaz; Postgres'te birden çok null benzersizliği bozmaz.
-    @Column(unique = true)
     private String idempotencyKey;
 
     // Anahtarla gelen isteğin parmak izi: aynı anahtar başka bir sepetle gelirse bunu fark etmek için

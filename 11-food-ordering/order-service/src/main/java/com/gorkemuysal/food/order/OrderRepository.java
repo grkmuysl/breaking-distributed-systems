@@ -33,8 +33,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             where o.id = :id and o.status = com.gorkemuysal.food.order.OrderStatus.AWAITING_RESTAURANT""")
     int startWaitingForCourier(UUID id, Instant deadline);
 
-    // Bu anahtarla daha önce verilmiş sipariş
-    Optional<Order> findByIdempotencyKey(String idempotencyKey);
+    // Bu müşterinin bu anahtarla daha önce verdiği sipariş
+    Optional<Order> findByCustomerIdAndIdempotencyKey(String customerId, String idempotencyKey);
+
     // Son tarihi geçmiş, hâlâ verilen durumda bekleyen siparişler
     List<Order> findTop50ByStatusAndDeadlineBefore(OrderStatus status, Instant now);
 }

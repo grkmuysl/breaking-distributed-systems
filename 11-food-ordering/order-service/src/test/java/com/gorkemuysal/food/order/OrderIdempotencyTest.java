@@ -127,6 +127,39 @@ class OrderIdempotencyTest {
     }
 
     @Test
+    void anotherCustomerWithMyKey_getsTheirOwnOrder() {
+        UUID pizza = pizza();
+        String key = UUID.randomUUID().toString();
+        Response mine = place(key, pizza);   // emre
+
+        // Başka bir müşteri (tesadüfen ya da bilerek) aynı anahtarı kullanıyor. Anahtar müşteri başına:
+        // onun için bu anahtar yeni, kendi siparişini alır; benim siparişim ona hiç görünmez.
+        Response theirs = send(key, """
+                {"customerId":"gizem","restaurantId":"pizza-place","expectedTotalKurus":18000,
+                 "lines":[{"itemId":"%s","quantity":1}]}""".formatted(pizza));
+
+        assertThat(theirs.status()).isEqualTo(201);
+        assertThat(theirs.orderId()).isNotEqualTo(mine.orderId());
+        assertThat(theirs.body()).contains("\"customerId\":\"gizem\"").doesNotContain(mine.orderId().toString());
+    }
+
+    @Test
+    void keyReused422_doesNotRevealTheOrder() {
+        UUID pizza = pizza();
+        UUID ayran = item("Ayran", 4000);
+        String key = UUID.randomUUID().toString();
+        Response first = place(key, pizza);
+
+        Response changed = send(key, """
+                {"customerId":"emre","restaurantId":"pizza-place","expectedTotalKurus":22000,
+                 "lines":[{"itemId":"%s","quantity":1},{"itemId":"%s","quantity":1}]}""".formatted(pizza, ayran));
+
+        // Hata yalnızca "bu anahtar başka bir istek için kullanıldı" der; hangi sipariş olduğunu söylemez
+        assertThat(changed.status()).isEqualTo(422);
+        assertThat(changed.body()).doesNotContain(first.orderId().toString());
+    }
+
+    @Test
     void missingKey_400() {
         // Anahtarsız istek tekrar denenemez: güvenle tekrar denenebilmesi için anahtar zorunlu
         Response response = send(null, """

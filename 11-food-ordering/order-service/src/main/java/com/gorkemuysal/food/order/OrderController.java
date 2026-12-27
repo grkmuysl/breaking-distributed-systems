@@ -44,7 +44,7 @@ public class OrderController {
         // Bu basış daha önce sipariş olduysa (ilk cevap yolda kaybolmuş): yeni sipariş yok, ilkini dön.
         // Fiyat kontrolünden ÖNCE: arada fiyat değiştiyse bile verilmiş sipariş verilmiştir.
         String fingerprint = fingerprint(request);
-        Optional<Order> earlier = orders.findByIdempotencyKey(idempotencyKey);
+        Optional<Order> earlier = orders.findByCustomerIdAndIdempotencyKey(request.customerId(), idempotencyKey);
         if (earlier.isPresent()) {
             return replay(earlier.get(), fingerprint);
         }
@@ -74,7 +74,8 @@ public class OrderController {
         } catch (DataIntegrityViolationException e) {
             // Aynı anahtarla iki istek aynı anda geldi; ikisi de yukarıda "yok" gördü. Benzersizlik kısıtı
             // ikincisini durdurdu ve işlemi geri aldı (sipariş de "bloke et" komutu da yazılmadı). Kazananı dön.
-            return replay(orders.findByIdempotencyKey(idempotencyKey).orElseThrow(), fingerprint);
+            Order winner = orders.findByCustomerIdAndIdempotencyKey(request.customerId(), idempotencyKey).orElseThrow();
+            return replay(winner, fingerprint);
         }
     }
 
@@ -83,8 +84,9 @@ public class OrderController {
     // bu yeni bir basıştır, uygulama yeni anahtar üretmeli.
     private static ResponseEntity<?> replay(Order earlier, String fingerprint) {
         if (!earlier.placedBy(fingerprint)) {
+            // Siparişin kimliğini söylemiyoruz: anahtarı ele geçiren biri bu yolla başkasının siparişine ulaşamasın
             return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
-                    .body(Map.of("error", "IDEMPOTENCY_KEY_REUSED", "orderId", earlier.getId()));
+                    .body(Map.of("error", "IDEMPOTENCY_KEY_REUSED"));
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(earlier);
     }
