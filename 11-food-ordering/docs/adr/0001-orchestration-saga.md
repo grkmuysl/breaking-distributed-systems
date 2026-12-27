@@ -10,20 +10,20 @@ Bu akışta zaman da bir karar: restoran 5 dakika susarsa sipariş iptal edilir,
 
 ## Karar
 
-- **Ana akış orkestrasyon:** şef `order` servisidir. Komut gönderir (`AuthorizePayment`, `RequestRestaurantApproval`, `CapturePayment`, `FindCourier`), cevapları dinler, saatleri (`deadline` sütunu) ve iptal kararlarını tek yerde tutar. Siparişin durumu yalnızca order'ın veritabanında.
-- **Bildirimler koreografi:** order `order.events`'e "şu oldu" yazar (`OrderAccepted`, `OrderCancelled`...). `notification` bunu duyar ve müşteriye ne söyleyeceğine kendisi karar verir. Kimse onu beklemez.
+- **Ana akış orkestrasyonla yönetilir:** akışı `order` servisi yönetir. Diğer servislere komut gönderir (`AuthorizePayment`, `RequestRestaurantApproval`, `CapturePayment`, `FindCourier`), cevaplarını dinler, saatleri (`deadline` sütunu) ve iptal kararlarını tek bir yerde tutar. Siparişin durumu yalnızca order'ın veritabanında bulunur.
+- **Bildirimler koreografiyle gönderilir:** order, `order.events` topic'ine olup biteni duyuran olaylar yazar (`OrderAccepted`, `OrderCancelled` gibi). `notification` bu olayları dinler ve müşteriye ne söyleyeceğine kendisi karar verir. Hiçbir adım onun işini bitirmesini beklemez.
 
 Kural: **sonucu beklenen işler orkestrasyonla, kimsenin beklemediği yan etkiler koreografiyle.**
 
 ## Alternatifler
 
-- **Tamamen koreografi** (her servis bir öncekinin olayına tepki verir): "bu sipariş şu an hangi adımda?" sorusunun cevabı servislere dağılır. Zaman aşımının sahibi belirsizleşir: restoran susarsa iptali kim başlatır, payment mı restaurant mı? Telafi zinciri olay grafiğinin içine gömülür.
-- **Dağıtık işlem (2PC/XA):** Kafka ve dış banka API'si buna katılamaz. Katılabilseydi bile koordinatör çökünce kilitler herkesi bekletir.
-- **Bildirimi de orkestre etmek:** order "SMS gönderildi mi?" diye beklerse SMS sağlayıcısının çöküşü sipariş akışını durdurur. Bildirim, siparişin doğruluğu için gerekli değil.
+- **Tamamen koreografi** (her servis bir öncekinin olayına tepki verir): "bu sipariş şu an hangi adımda?" sorusunun cevabı servislere dağılır. Zaman aşımının sahibi de belirsizleşir: restoran cevap vermezse iptali kim başlatacak, payment mı yoksa restaurant mı? Telafi zinciri de servisler arasındaki olay akışının içine gömülür ve tek bir yerden okunamaz.
+- **Dağıtık işlem (2PC/XA):** Kafka ve dışarıdaki banka API'si böyle bir işleme katılamaz. Katılabilseydi bile koordinatör çöktüğünde tutulan kilitler herkesi bekletirdi.
+- **Bildirimi de orkestrasyonla yönetmek:** order "SMS gönderildi mi?" diye beklerse, SMS sağlayıcısının çökmesi sipariş akışını da durdurur. Oysa bildirim, siparişin doğru tamamlanması için gerekli değil.
 
 ## Sonuçlar
 
 - Bütün durum geçişleri tek veritabanında olduğu için yarışlar (geç gelen restoran cevabı ile zaman aşımı) şartlı UPDATE ile çözülebiliyor ([0004](0004-conditional-state-transitions.md)).
-- Order bir darboğaz ve tek hata noktası gibi görünür. Ama durumu tablosunda, komutları outbox'ta, cevapları Kafka'da bekliyor: çökerse kaldığı yerden devam eder. Bunu `ChaosIT` kanıtlıyor.
-- Order diğer servislerin komutlarını bilmek zorunda. Yeni bir adım eklemek order'ı değiştirmeyi gerektirir.
-- Bildirim sırası garanti değil: geç gelen "kurye yolda" olayı "teslim edildi"den sonra işlenebilir. `notification` bunu aşama kontrolüyle (`OrderProgress`) kendisi çözüyor: daha ileri bir aşama görüldüyse bayat olay gönderilmez.
+- Order bir darboğaz ve tek hata noktası gibi görünür. Ama siparişlerin durumu tabloda, gönderilecek komutlar outbox'ta, servislerin cevapları da Kafka'da bekliyor; bu yüzden order çökerse kaldığı yerden devam eder. Bunu `ChaosIT` kanıtlıyor.
+- Order, diğer servislerin komutlarını bilmek zorunda. Akışa yeni bir adım eklemek order'ı değiştirmeyi gerektirir.
+- Bildirimlerin sırası garanti değil: geç gelen bir "kurye yolda" olayı "teslim edildi" olayından sonra işlenebilir. `notification` bunu aşama kontrolüyle (`OrderProgress`) kendisi çözüyor: sipariş için daha ileri bir aşama görüldüyse eski (bayat) olay için bildirim gönderilmez.

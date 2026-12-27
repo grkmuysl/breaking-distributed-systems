@@ -6,27 +6,27 @@
 
 Payment bankaya "bloke et" der ve 2 saniye içinde cevap gelmez. Üç ihtimal var: istek bankaya hiç ulaşmadı, banka işledi ama cevap yolda kayboldu, ya da banka hâlâ işliyor. Zaman aşımı "olmadı" demek değil, **"bilmiyorum"** demek.
 
-- "Olmadı" sayıp siparişi iptal edersek, bankada sahipsiz bir bloke kalabilir (D5).
-- Körü körüne yeniden denersek, banka iki bloke yapabilir (D2).
-- Banka çağrısı sırasında payment çökerse, yeniden açıldığında böyle bir soru sorduğunu hatırlamaz.
+- Zaman aşımını "olmadı" sayıp siparişi iptal edersek, bankada sahipsiz bir bloke kalabilir; bu, "iptal edilen siparişin parası tutulmaz" kuralını (D5) bozar.
+- Körü körüne yeniden denersek banka iki ayrı bloke yapabilir; bu da "çift tahsilat yok" kuralını (D2) bozar.
+- Banka çağrısı sırasında payment çökerse, yeniden açıldığında bankaya böyle bir istek gönderdiğini hatırlamaz.
 
 ## Karar
 
 1. **Önce kaydet:** bankayı çağırmadan önce kısa bir işlemde ödeme `PENDING` olarak ve bir sonraki deneme zamanıyla yazılır. Banka çağrısı işlemin **dışında** yapılır: beklerken bağlantı ve kilit tutulmaz.
-2. **Anahtar siparişten türer:** bankaya her istek `Idempotency-Key: authorize-<siparişId>` taşır. Tahsilat, iade ve bloke kaldırma da bundan türer (`capture-authorize-<id>`...). Kaç kez sorarsak soralım banka aynı işlemi bir kez yapar.
-3. **`PendingPaymentJob` tamamlatır:** her saniye uyanır, zamanı gelen `PENDING` ödemeleri aynı anahtarla yeniden sorar. Bekleme her denemede ikiye katlanır (5 sn, 10 sn, 20 sn... en fazla 64 katı).
-4. **Son tarih:** 2 dakika sonra hâlâ bilinmiyorsa vazgeçilir. Tek işlemde ödeme `RELEASING` olur ve order'a `PaymentFailed` gider. Bankaya **koşulsuz** "blokeyi kaldır" denir: bloke yoksa banka yine "tamam" der.
-5. **Tahsilat ve iadenin son tarihi yok:** yemek pişmeye başladı ya da müşterinin parası geri dönmeli. Banka onaylayana kadar denenir; 10 denemeden sonra `ERROR` loglanır (alarm noktası).
+2. **Anahtar siparişten türetilir:** Bankaya giden her istek `Idempotency-Key: authorize-<siparişId>` başlığını taşır. Tahsilat, iade ve bloke kaldırma anahtarları da bundan türetilir (`capture-authorize-<id>` gibi). Böylece aynı soruyu kaç kez sorarsak soralım banka işlemi yalnızca bir kez yapar.
+3. **`PendingPaymentJob` yarım kalanları tamamlar:** Her saniye uyanır ve zamanı gelen `PENDING` ödemeleri bankaya aynı anahtarla yeniden sorar. Denemeler arasındaki bekleme her seferinde ikiye katlanır (5 sn, 10 sn, 20 sn… en fazla başlangıcın 64 katı).
+4. **Son tarih:** 2 dakika sonra sonuç hâlâ bilinmiyorsa vazgeçilir. Tek bir işlemde ödeme `RELEASING` durumuna geçer ve order'a `PaymentFailed` gönderilir. Ardından bankaya **koşulsuz** olarak "blokeyi kaldır" denir; bloke hiç yapılmadıysa banka yine "tamam" der.
+5. **Tahsilat ve iadenin son tarihi yok:** Tahsilatta yemek pişmeye başlamıştır, iadede de müşterinin parası mutlaka geri dönmelidir. Bu yüzden banka onaylayana kadar denenir; 10 denemeden sonra `ERROR` loglanır, burası bir alarm noktasıdır.
 
 ## Alternatifler
 
-- **Uzun zaman aşımı:** sorunu ortadan kaldırmaz, yalnızca seyrekleştirir. Beklerken payment'ın iş parçacıkları tükenir.
-- **Rastgele anahtarla tekrar deneme:** `BankCrashIT`'in mutasyonu tam olarak bunu gösterdi. Anahtarı rastgele yapınca aynı sipariş için bankada **2 bloke** oluştu.
-- **Bankaya "bu işlemi yaptın mı?" diye sorgu:** ayrı bir uç nokta gerektirir. Aynı anahtarla tekrar sormak aynı soruyu bedavaya soruyor.
+- **Uzun bir zaman aşımı:** Sorunu ortadan kaldırmaz, yalnızca daha seyrek yaşanmasını sağlar. Üstelik beklerken payment'ın iş parçacıkları tükenir.
+- **Rastgele anahtarla tekrar deneme:** `BankCrashIT`'in mutasyon denemesi tam olarak bunu gösterdi: anahtar rastgele üretilince aynı sipariş için bankada **2 bloke** oluştu.
+- **Bankaya "bu işlemi yaptın mı?" diye ayrı bir sorgu:** Bankada ayrı bir uç nokta gerektirir. Aynı anahtarla isteği tekrar göndermek, aynı soruyu ek bir maliyet olmadan soruyor.
 
 ## Sonuçlar
 
 - Payment banka çağrısının ortasında SIGKILL ile ölse de ödeme kaybolmuyor ve iki kez bloke edilmiyor (`PaymentCrashIT`, `BankCrashIT`).
-- Doğruluk bankanın idempotency desteğine dayanıyor. Desteklemeyen bir banka için bu tasarım yetmez; mutabakat raporu gerekir.
-- `PENDING` bir ödeme müşteriye en fazla 2 dakika "ödeme bekleniyor" gösterir. Hızlı cevap ile kesin cevap arasındaki takas bu.
-- Zaman aşımı payment'ta, sipariş saatleri order'da. Bir siparişin en uzun "sonunda" süresi bu zincirden hesaplanıyor. Sistem testlerinde süreler kısaltıldı: give-up 45 sn, restoran 90 sn.
+- Doğruluk, bankanın idempotency desteğine dayanıyor. Bunu desteklemeyen bir banka için bu tasarım yetmez; bankadan gelen bir mutabakat raporu gerekir.
+- `PENDING` bir ödeme, müşteriye en fazla 2 dakika boyunca "ödeme bekleniyor" olarak görünür. Bu, hızlı cevap ile kesin cevap arasında yapılan bir takas.
+- Banka zaman aşımı payment'ta, sipariş saatleri ise order'da tutuluyor. Bir siparişin en geç ne zaman kesin bir sonuca ulaşacağı bu zincirden hesaplanıyor. Sistem testlerinde süreler kısaltıldı: payment 45 sn sonra vazgeçiyor, restoran süresi 90 sn.
