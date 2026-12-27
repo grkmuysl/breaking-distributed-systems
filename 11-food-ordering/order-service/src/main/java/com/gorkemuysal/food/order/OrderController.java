@@ -6,10 +6,15 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/orders")
@@ -38,9 +43,10 @@ public class OrderController {
                             @RequestBody PlaceOrder request) {
         // Bu basış daha önce sipariş olduysa (ilk cevap yolda kaybolmuş): yeni sipariş yok, ilkini dön.
         // Fiyat kontrolünden ÖNCE: arada fiyat değiştiyse bile verilmiş sipariş verilmiştir.
+        String fingerprint = fingerprint(request);
         Optional<Order> earlier = orders.findByIdempotencyKey(idempotencyKey);
         if (earlier.isPresent()) {
-            return ResponseEntity.status(HttpStatus.CREATED).body(earlier.get());
+            return replay(earlier.get(), fingerprint);
         }
 
         if (request.lines() == null || request.lines().isEmpty()
@@ -62,12 +68,41 @@ public class OrderController {
         }
 
         try {
-            Order order = orderService.place(request.customerId(), request.restaurantId(), lines, idempotencyKey);
+            Order order = orderService.place(request.customerId(), request.restaurantId(), lines,
+                    idempotencyKey, fingerprint);
             return ResponseEntity.status(HttpStatus.CREATED).body(order);
         } catch (DataIntegrityViolationException e) {
             // Aynı anahtarla iki istek aynı anda geldi; ikisi de yukarıda "yok" gördü. Benzersizlik kısıtı
             // ikincisini durdurdu ve işlemi geri aldı (sipariş de "bloke et" komutu da yazılmadı). Kazananı dön.
-            return ResponseEntity.status(HttpStatus.CREATED).body(orders.findByIdempotencyKey(idempotencyKey).orElseThrow());
+            return replay(orders.findByIdempotencyKey(idempotencyKey).orElseThrow(), fingerprint);
+        }
+    }
+
+    // Anahtar tanıdık. Aynı istekse (tekrar deneme) ilk siparişi dön. Başka bir istekse (ör. sepet değişmiş)
+    // ilk siparişi sessizce dönmek müşteriyi yanıltır ("ayran da geldi" sanır): açık hata. Sepet değiştiyse
+    // bu yeni bir basıştır, uygulama yeni anahtar üretmeli.
+    private static ResponseEntity<?> replay(Order earlier, String fingerprint) {
+        if (!earlier.placedBy(fingerprint)) {
+            return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
+                    .body(Map.of("error", "IDEMPOTENCY_KEY_REUSED", "orderId", earlier.getId()));
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(earlier);
+    }
+
+    // İsteğin anlamını taşıyan alanların SHA-256 özeti. Satırlar ürün kimliğine göre sıralanır: sıra sepetin
+    // anlamını değiştirmez. Özet sabit uzunlukta; isteğin kendisini (müşteri bilgisi dahil) saklamaya gerek yok.
+    private static String fingerprint(PlaceOrder request) {
+        String lines = request.lines() == null ? "" : request.lines().stream()
+                .map(l -> l.itemId() + "x" + l.quantity())
+                .sorted()
+                .collect(Collectors.joining(","));
+        String canonical = request.customerId() + "|" + request.restaurantId() + "|"
+                + request.expectedTotalKurus() + "|" + lines;
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);   // her JVM'de SHA-256 bulunur
         }
     }
 

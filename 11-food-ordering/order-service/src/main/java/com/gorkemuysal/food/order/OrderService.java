@@ -38,16 +38,17 @@ public class OrderService {
     // Anahtarsız sipariş: tekrar denenmeyen iç çağrılar (testler) için
     @Transactional
     public Order place(String customerId, String restaurantId, List<OrderLine> lines) {
-        return place(customerId, restaurantId, lines, null);
+        return place(customerId, restaurantId, lines, null, null);
     }
 
     // Sipariş ve "bloke et" komutu AYNI işlemde yazılır: ya ikisi birden kalıcı olur ya hiçbiri.
     // saveAndFlush: aynı anahtarla yazılmış bir sipariş varsa benzersizlik ihlali işlem bitmeden, burada
     // DataIntegrityViolationException olarak çıksın; çağıran onu yakalayıp ilk siparişi dönebilsin.
     @Transactional
-    public Order place(String customerId, String restaurantId, List<OrderLine> lines, String idempotencyKey) {
+    public Order place(String customerId, String restaurantId, List<OrderLine> lines,
+                       String idempotencyKey, String requestFingerprint) {
         Order order = orders.saveAndFlush(
-                new Order(customerId, restaurantId, lines, idempotencyKey, traces.current()));
+                new Order(customerId, restaurantId, lines, idempotencyKey, requestFingerprint, traces.current()));
         outbox.add("payment.commands", order.getId(),
                 new AuthorizePayment(order.getId(), customerId, order.getTotalKurus()));
         return order;

@@ -87,6 +87,46 @@ class OrderIdempotencyTest {
     }
 
     @Test
+    void sameKeyDifferentCart_422_noSecondOrder() {
+        UUID pizza = pizza();
+        UUID ayran = item("Ayran", 4000);
+        String key = UUID.randomUUID().toString();
+        Response first = place(key, pizza);
+        long ordersAfterFirst = orders.count();
+
+        // Cevap gelmeden müşteri sepete ayran ekledi, uygulama yanlışlıkla AYNI anahtarla gönderdi
+        Response changed = send(key, """
+                {"customerId":"emre","restaurantId":"pizza-place","expectedTotalKurus":22000,
+                 "lines":[{"itemId":"%s","quantity":1},{"itemId":"%s","quantity":1}]}""".formatted(pizza, ayran));
+
+        // Sessizce ilk siparişi (ayransız) dönmek müşteriyi yanıltır: açık hata
+        assertThat(changed.status()).isEqualTo(422);
+        assertThat(changed.body()).contains("IDEMPOTENCY_KEY_REUSED");
+        assertThat(orders.count()).isEqualTo(ordersAfterFirst);
+        // İlk sipariş yerinde; aynı sepetle tekrar deneme hâlâ onu alır
+        assertThat(place(key, pizza).orderId()).isEqualTo(first.orderId());
+    }
+
+    @Test
+    void sameCartLinesInAnotherOrder_sameOrder() {
+        UUID pizza = pizza();
+        UUID ayran = item("Ayran", 4000);
+        String key = UUID.randomUUID().toString();
+
+        // Satırların sırası sepetin anlamını değiştirmez: parmak izi aynı olmalı
+        Response first = send(key, """
+                {"customerId":"emre","restaurantId":"pizza-place","expectedTotalKurus":22000,
+                 "lines":[{"itemId":"%s","quantity":1},{"itemId":"%s","quantity":1}]}""".formatted(pizza, ayran));
+        Response retry = send(key, """
+                {"customerId":"emre","restaurantId":"pizza-place","expectedTotalKurus":22000,
+                 "lines":[{"itemId":"%s","quantity":1},{"itemId":"%s","quantity":1}]}""".formatted(ayran, pizza));
+
+        assertThat(first.status()).isEqualTo(201);
+        assertThat(retry.status()).isEqualTo(201);
+        assertThat(retry.orderId()).isEqualTo(first.orderId());
+    }
+
+    @Test
     void missingKey_400() {
         // Anahtarsız istek tekrar denenemez: güvenle tekrar denenebilmesi için anahtar zorunlu
         Response response = send(null, """
@@ -97,9 +137,13 @@ class OrderIdempotencyTest {
     }
 
     private UUID pizza() {
-        UUID pizza = UUID.randomUUID();
-        menuCopy.save(new MenuCopyItem(pizza, "pizza-place", "Margherita", 18000));
-        return pizza;
+        return item("Margherita", 18000);
+    }
+
+    private UUID item(String name, long priceKurus) {
+        UUID item = UUID.randomUUID();
+        menuCopy.save(new MenuCopyItem(item, "pizza-place", name, priceKurus));
+        return item;
     }
 
     private Response place(String key, UUID item) {

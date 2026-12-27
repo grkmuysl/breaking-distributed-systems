@@ -45,10 +45,14 @@ public class Order {
     @Column(unique = true)
     private String idempotencyKey;
 
+    // Anahtarla gelen isteğin parmak izi: aynı anahtar başka bir sepetle gelirse bunu fark etmek için
+    private String requestFingerprint;
+
     protected Order() {
     }
 
-    public Order(String customerId, String restaurantId, List<OrderLine> lines, String idempotencyKey, String traceparent){
+    public Order(String customerId, String restaurantId, List<OrderLine> lines, String idempotencyKey,
+                 String requestFingerprint, String traceparent){
         this.id = UUID.randomUUID();
         this.customerId = customerId;
         this.restaurantId = restaurantId;
@@ -58,6 +62,12 @@ public class Order {
         this.createdAt = Instant.now();
         this.traceparent = traceparent;
         this.idempotencyKey = idempotencyKey;
+        this.requestFingerprint = requestFingerprint;
+    }
+
+    // "get" ile başlamıyor: JSON cevabına girmesin, yalnızca karşılaştırma için
+    public boolean placedBy(String fingerprint) {
+        return fingerprint.equals(requestFingerprint);
     }
 
     public UUID getId() { return id; }
