@@ -47,18 +47,18 @@ Kullanıcıyı Postgres'e yazmak ve olayı Kafka'ya göndermek iki ayrı sistemd
 
 | Yaklaşım | Arıza | Sonuç |
 |---|---|---|
-| **Naif A:** `@Transactional` içinde önce `save()`, sonra `send()` | Commit'ten hemen sonra Kafka ölüyor | Kullanıcı **var**, olay **yok** → e-posta hiç gitmedi |
-| **Naif B:** önce `send().get()`, sonra `save()` | Kafka'ya gönderdikten sonra, DB yazımından önce çökme | Olay **var**, kullanıcı **yok** → var olmayan kullanıcıya e-posta gitti |
+| **Naif A:** `@Transactional` içinde önce `save()`, sonra `send()` | Commit'ten hemen sonra Kafka ölüyor | Kullanıcı **var**, olay **yok**; e-posta hiç gitmedi |
+| **Naif B:** önce `send().get()`, sonra `save()` | Kafka'ya gönderdikten sonra, DB yazımından önce çökme | Olay **var**, kullanıcı **yok**; var olmayan bir kullanıcıya e-posta gitti |
 
 **Naif A'nın sürprizi:** `kafkaTemplate.send()` asenkron. Mesajı producer'ın bellekteki tamponuna koyup **hemen** dönüyor (`register()` 33 ms'de bitti); transaction commit oluyor, mesaj ise henüz yolda. Kafka o anda ölürse mesaj birkaç saniye sonra tampondan hata ile düşüyor ama kullanıcı çoktan kaydedilmiş. Bu **sessiz kayıp**: kullanıcıya hata dönmüyor, log'da sadece bir `could not be sent` satırı kalıyor.
 
-Testi tasarlarken Kafka'yı `send()`'den **önce** durdurmak işe yaramadı: Kafka'nın öldüğünü fark etmiş producer `send()` içinde `max.block.ms` (60 sn) boyunca bloklayıp exception fırlattı ve transaction rollback oldu, yani tutarlı kaldı. Kaybı görmek için `linger.ms=5000` ile mesajı tamponda bekletip Kafka'yı `register()` döndükten **sonra** durdurmak gerekti. Gerçek hayatta pencere milisaniyeler; ama yeterince trafikte o pencereye düşen istekler her zaman olur.
+Testi tasarlarken Kafka'yı `send()`'den **önce** durdurmak işe yaramadı: Kafka'nın öldüğünü fark etmiş producer `send()` içinde `max.block.ms` (60 sn) boyunca bloklayıp exception fırlattı ve transaction rollback oldu, yani tutarlı kaldı. Kaybı görmek için `linger.ms=5000` ile mesajı tamponda bekletip Kafka'yı `register()` döndükten **sonra** durdurmak gerekti. Gerçek hayatta bu pencere yalnızca birkaç milisaniye, ama trafik yeterince yüksekse o pencereye denk gelen istekler mutlaka olur.
 
 **Naif B'de** `System.exit()` yerine `CrashSimulator` ile exception fırlattım: aynı Spring context'i test içinde öldürmeden aynı durumu (Kafka'ya gitti, DB'ye yazılmadı) gösteriyor. `@Transactional` rollback yapıyor ama Kafka'ya giden mesaj geri alınamıyor.
 
 ## 2. Transactional outbox (polling)
 
-Kafka'ya göndermek yerine olayı **aynı veritabanına, aynı transaction'da** bir `outbox_events` tablosuna yazıyorum. Ya ikisi de commit olur ya ikisi de olmaz; dual write kayboldu. Kafka'ya taşıma işini ayrı bir `@Scheduled` publisher yapıyor:
+Kafka'ya göndermek yerine olayı **aynı veritabanına, aynı transaction'da** bir `outbox_events` tablosuna yazıyorum. Böylece ya ikisi birden commit olur ya da hiçbiri olmaz; kullanıcı isteğinin içindeki dual write ortadan kalktı. Olayı Kafka'ya taşıma işini ayrı bir `@Scheduled` publisher yapıyor:
 
 ```
 register():   BEGIN → INSERT users → INSERT outbox_events → COMMIT
@@ -68,11 +68,11 @@ publisher:    SELECT ... WHERE published_at IS NULL → send().get() → publish
 | Test | Sonuç |
 |---|---|
 | Normal kayıt | Kullanıcı ve outbox satırı birlikte yazıldı; publisher olayı gönderdi, e-posta gitti |
-| Kafka `docker pause` ile donduruldu | `register()` **20 ms**'de başarılı döndü; olay 3 sn boyunca `published_at = NULL` bekledi; Kafka dönünce yayınlandı, e-posta **1 kez** gitti |
+| Kafka `docker pause` ile donduruldu | `register()` **20 ms**'de başarılı döndü. Olay 3 sn boyunca `published_at = NULL` olarak bekledi, Kafka geri gelince yayınlandı ve e-posta **1 kez** gitti |
 
-Kafka kapalıyken kayıt artık ne bloklanıyor ne kayboluyor. Kafka'nın erişilebilirliği kullanıcı isteğinin yolundan çıktı.
+Kafka kapalıyken kayıt isteği artık ne bekliyor ne de olayı kaybediyor. Kafka'nın erişilebilir olup olmaması, kullanıcının isteğini artık etkilemiyor.
 
-`docker stop` yerine `docker pause` kullandım: durdurulan container yeniden başlayınca **başka bir port** alıyor ve uygulama ona bağlanamıyor; dondurulan container aynı portla geri geliyor.
+Kafka'yı `docker stop` yerine `docker pause` ile durdurdum. Durdurulan bir container yeniden başlayınca **başka bir port** alıyor ve uygulama ona bağlanamıyor; dondurulan container ise aynı portla geri geliyor.
 
 ## 3. Boz yine: publisher gönderdi ama işaretleyemedi
 
@@ -84,20 +84,20 @@ Kafka kapalıyken kayıt artık ne bloklanıyor ne kayboluyor. Kafka'nın erişi
 3. sonraki tur         → olay "bekliyor" görünüyor → tekrar gönderildi
 ```
 
-Sonuç: aynı olay için **2 e-posta**. Outbox dual write'ı ortadan kaldırmadı, **publisher'ın içine taşıdı**: Kafka'ya göndermek ile `published_at`'i güncellemek yine iki ayrı sistem. Fark şu: artık hata güvenli tarafta. Olay kaybolmuyor, en kötü ihtimalle iki kez gidiyor → **at-least-once**.
+Sonuç: aynı olay için **2 e-posta** gitti. Outbox dual write'ı ortadan kaldırmadı, onu **publisher'ın içine taşıdı**: Kafka'ya göndermek ile `published_at`'i güncellemek hâlâ iki ayrı sistemde iki ayrı işlem. Fark şu ki hata artık güvenli tarafta: olay kaybolmuyor, en kötü ihtimalle iki kez gidiyor. Bu garantinin adı **at-least-once**.
 
-Sırayı ters çevirmek (önce işaretle, sonra gönder) P3'teki `COMMIT_BEFORE` ile aynı şey olurdu: çökmede olay kaybolur (at-most-once). Duplicate'i engellemek publisher'ın değil **consumer'ın** işi (Faz 4: idempotent consumer / inbox).
+Sırayı ters çevirmek, yani önce işaretleyip sonra göndermek, kaybı geri getirirdi: işaretledikten sonra ve göndermeden önce çöken publisher olayı "gönderildi" sayar ve olay hiç gitmez (at-most-once). Tekrarları engellemek publisher'ın değil **consumer'ın** işi: consumer işlediği olayları kaydedip aynı olay tekrar gelince atlamalı (idempotent consumer / inbox, 06 · Loyalty Points'te).
 
 ## 4. Ölçekle: iki publisher
 
-Uygulama 2 instance çalışınca 2 publisher olur. Testte zamanlayıcıyı kapatıp (`initial-delay-ms`) `publishPending()`'i iki thread'den aynı anda çağırdım, 50 bekleyen olayla:
+Uygulama iki instance olarak çalışınca iki publisher olur. Testte zamanlayıcıyı kapattım (`initial-delay-ms`) ve 50 bekleyen olay varken `publishPending()`'i iki thread'den aynı anda çağırdım:
 
 | Publisher sorgusu | Gönderilen e-posta | Duplicate alan kullanıcı |
 |---|---|---|
 | `SELECT ... WHERE published_at IS NULL` | 100 | **50 / 50** ❌ |
 | `... FOR UPDATE SKIP LOCKED` | 50 | **0** ✅ |
 
-Düz `SELECT` hiçbir şey kilitlemiyor; iki publisher aynı 50 satırı görüp ikisi de hepsini gönderiyor. P1'deki "oku → karar ver → yaz" yarışının aynısı.
+Düz `SELECT` hiçbir şeyi kilitlemiyor; iki publisher aynı 50 satırı görüyor ve ikisi de hepsini gönderiyor. Bu, klasik "önce oku, karar ver, sonra yaz" yarışı: iki taraf da aynı anda okuduğu için ikisi de işin kendisine kaldığını sanıyor.
 
 ```sql
 SELECT * FROM outbox_events
@@ -107,10 +107,10 @@ LIMIT :batchSize
 FOR UPDATE SKIP LOCKED
 ```
 
-- `FOR UPDATE`: seçilen satırlar transaction bitene kadar kilitli. Kilit `@Transactional` sayesinde Kafka'ya gönderim boyunca tutuluyor.
-- `SKIP LOCKED`: diğer publisher kilitli satırlarda **beklemiyor**, atlayıp kilitsiz olanları alıyor. P1/P2'deki `FOR UPDATE` bekletiyordu; burada amaç sırayla beklemek değil, işi paylaşmak.
+- `FOR UPDATE`: seçilen satırlar transaction bitene kadar kilitli kalıyor. `@Transactional` sayesinde kilit, Kafka'ya gönderim süresince tutuluyor.
+- `SKIP LOCKED`: diğer publisher kilitli satırlarda **beklemiyor**, onları atlayıp kilitsiz olanları alıyor. Düz `FOR UPDATE` ikinci transaction'ı bekletirdi; burada amaç sırayla beklemek değil, işi paylaşmak.
 
-**Bedelleri:** kilit Kafka gönderimi süresince açık kalıyor (Kafka yavaşlarsa DB transaction'ları uzar) ve iki publisher farklı satırları paralel gönderdiği için aynı kullanıcının olayları Kafka'ya **ters sırada** gidebilir. `SKIP LOCKED` "aynı anda iki kez" duplicate'ini önlüyor; bölüm 3'teki "çökme sonrası tekrar" duplicate'ini önlemiyor.
+**Bedelleri:** Kilit Kafka'ya gönderim süresince açık kalıyor, yani Kafka yavaşlarsa veritabanı transaction'ları da uzuyor. Ayrıca iki publisher farklı satırları paralel gönderdiği için aynı kullanıcının olayları Kafka'ya **ters sırada** gidebilir. `SKIP LOCKED` aynı olayın aynı anda iki publisher tarafından gönderilmesini önlüyor, ama bölüm 3'teki çöküş sonrası tekrar gönderimi önlemiyor.
 
 ## 5. CDC (Debezium): ölçtüm, projeye eklemedim
 
@@ -124,7 +124,7 @@ Polling yerine Debezium'un Postgres **WAL**'ını okuyup outbox satırlarını K
 | Debezium, varsayılan (`poll.interval.ms=500`) | **505 ms** |
 | Debezium, `poll.interval.ms=10` | 23 ms |
 
-Sürpriz: CDC varsayılan ayarla polling'den **yavaş** çıktı. Hızlı olması bedava değil, ayar gerektiriyor.
+Sürpriz: CDC varsayılan ayarlarla polling'den **yavaş** çıktı. CDC'nin hızlı olması kendiliğinden gelmiyor, ayar gerektiriyor.
 
 | | Polling | CDC (Debezium) |
 |---|---|---|
@@ -137,7 +137,7 @@ Sürpriz: CDC varsayılan ayarla polling'den **yavaş** çıktı. Hızlı olmas�
 
 ## 6. Temizlik: tablo sürekli büyürse ne olur?
 
-`OutboxGrowthTest`: 1 milyon yayınlanmış satır + 1 bekleyen satır, publisher'ın sorgusu `EXPLAIN ANALYZE` ile:
+`OutboxGrowthTest`, tabloya 1 milyon yayınlanmış ve 1 bekleyen satır koyup publisher'ın sorgusunu `EXPLAIN ANALYZE` ile ölçüyor:
 
 | Durum | Plan | Okunan sayfa | Süre |
 |---|---|---|---|
@@ -150,9 +150,9 @@ Sürpriz: CDC varsayılan ayarla polling'den **yavaş** çıktı. Hızlı olmas�
 
 - Bekleyen olay 1 tane ama publisher **her 200 ms'de ~100 MB** okuyordu. Outbox tablosu büyüdükçe olay olmasa bile DB yükü artıyor.
 - **Silmek hemen işe yaramadı.** Postgres `DELETE` edilen satırları VACUUM çalışana kadar tabloda "ölü satır" olarak tutuyor; sorgu onları da taramaya devam etti.
-- **Kısmi index** (`CREATE INDEX ... (id) WHERE published_at IS NULL`) sadece bekleyen satırları içeriyor; boyutu tablonun büyüklüğüne değil bekleyen olay sayısına bağlı. Hibernate'e `@Index(options = "where published_at is null")` ile oluşturttum.
+- **Kısmi index** (`CREATE INDEX ... (id) WHERE published_at IS NULL`) yalnızca bekleyen satırları içeriyor, bu yüzden boyutu tablonun büyüklüğüne değil bekleyen olay sayısına bağlı. Index'i Hibernate'in `@Index(options = "where published_at is null")` ile oluşturmasını sağladım.
 
-Index sorguyu kurtardı ama tablo yine büyüyor (disk, yedekleme süresi, VACUUM maliyeti). `OutboxCleaner` saatte bir, **7 günden eski** ve **yayınlanmış** satırları **1000'erlik parçalar** halinde siliyor:
+Index sorguyu kurtardı, ama tablo büyümeye devam ediyor ve bu disk alanı, yedekleme süresi ve VACUUM maliyeti olarak geri dönüyor. Bu yüzden `OutboxCleaner` saatte bir çalışıp **7 günden eski** ve **yayınlanmış** satırları **1000'erlik parçalar** halinde siliyor:
 
 | `OutboxCleanupTest` satırı | Beklenen |
 |---|---|
@@ -160,37 +160,37 @@ Index sorguyu kurtardı ama tablo yine büyüyor (disk, yedekleme süresi, VACUU
 | 1 gün önce yayınlanmış | kaldı (saklama süresi dolmadı) |
 | 40 günlük ama **hiç yayınlanmamış** | **kaldı** |
 
-- **Neden parça parça?** Tek `DELETE` ile milyonlarca satır silmek uzun bir transaction, dev bir WAL ve uzun süre tutulan kilitler demek.
-- **Neden 7 gün bekleyerek?** Hata incelerken "bu olay ne zaman gitti?" sorusunu cevaplamak ve gerekirse olayı tekrar yayınlamak için.
-- **Yayınlanmamış satır asla silinmez.** Silmek, olayı sessizce kaybetmek olurdu; dual write'ın ta kendisi. Bu satırlar silinmemeli, izlenmeli: "N dakikadan eski bekleyen olay sayısı" iyi bir alarm metriği.
-- CDC'de `published_at` hiç dolmadığı için bu cleaner işe yaramaz; orada satır genelde aynı transaction'da eklenip hemen siliniyor (Debezium WAL'dan yine görüyor) ya da `created_at`'e göre temizleniyor.
+- **Neden parça parça?** Milyonlarca satırı tek bir `DELETE` ile silmek; uzun bir transaction, çok büyük bir WAL ve uzun süre tutulan kilitler demek.
+- **Neden 7 gün bekleyerek?** Bir hatayı incelerken "bu olay ne zaman gönderildi?" sorusunu cevaplayabilmek ve gerekirse olayı tekrar yayınlayabilmek için.
+- **Yayınlanmamış bir satır asla silinmez.** Onu silmek olayı sessizce kaybetmek olurdu, yani dual write'ın ta kendisi. Bu satırlar silinmemeli, izlenmeli: "N dakikadan eski bekleyen olay sayısı" iyi bir alarm metriği.
+- CDC kullanılınca `published_at` hiç doldurulmadığı için bu temizlik job'ı işe yaramaz. Orada satır genellikle aynı transaction'da eklenip hemen siliniyor (Debezium eklemeyi WAL'dan yine de görüyor) ya da `created_at`'e göre temizleniyor.
 
 ## Yol üstünde öğrendiklerim (tuzaklar)
 
-- **`@Entity`'yi unutmak** `Not a managed type: User` hatası veriyor; repository'nin değil entity'nin eksik olduğunu söylüyor.
-- **Kod yapıştırırken eski satırı silmemek** publisher'ın her olayı iki kez göndermesine yol açtı. Bunu sadece "tam 2 e-posta" bekleyen test yakaladı; "e-posta geldi mi" diye bakan diğer iki test hata vermeden geçti. Duplicate'e karşı consumer'a güvenmenin bir sebebi daha.
+- **`@Entity`'yi unutmak** `Not a managed type: User` hatası veriyor. Hata repository'de görünse de eksik olan entity'deki anotasyon.
+- **Kod yapıştırırken eski satırı silmeyi unutmak** publisher'ın her olayı iki kez göndermesine yol açtı. Bunu yalnızca tam olarak 2 e-posta bekleyen test yakaladı; "e-posta geldi mi?" diye bakan diğer iki test hata vermeden geçti. Tekrarlara karşı consumer'ın idempotent olmasına güvenmek için bir sebep daha.
 - **JUnit test sırasını garanti etmiyor.** Tek seferlik çökme testi, başka bir testten kalan bekleyen olaya denk gelmesin diye önce "bekleyen olay kalmadı" diye bekliyor.
-- **`docker stop` yerine `docker pause`:** durdurulan Kafka container'ı yeniden başlayınca farklı port alıyor.
-- **`send()` iki farklı şekilde davranıyor:** Kafka'nın öldüğünü bilmeyen producer hemen dönüyor (sessiz kayıp), bilen producer `max.block.ms` (60 sn) bloklayıp exception fırlatıyor.
+- **`docker stop` yerine `docker pause`:** durdurulan Kafka container'ı yeniden başlayınca farklı bir port alıyor ve uygulama ona bağlanamıyor.
+- **`send()` iki farklı şekilde davranıyor:** Kafka'nın öldüğünü henüz fark etmemiş bir producer hemen dönüyor ve mesaj sessizce kayboluyor. Fark etmiş bir producer ise `max.block.ms` (60 sn) boyunca bekleyip exception fırlatıyor.
 
 ## Kendini test et
 
 **Outbox varken consumer'ın neden yine de idempotent olması gerekir?**
 
-Outbox **at-least-once**: olayın kaybolmamasını garanti ediyor, tek kez gitmesini değil. Duplicate'in en az üç kaynağı var: publisher Kafka'ya gönderip `published_at`'i işaretlemeden çökerse (bölüm 3), Kafka producer'ı retry yaparsa (idempotent producer bunu tek oturum için engelliyor), consumer işleyip offset'i commit etmeden çökerse (P3). CDC'de de aynı: Kafka Connect offset'ini commit etmeden çökerse olay tekrar okunuyor. Bu duplicate'ler sistemin doğası; çözüm consumer'da: olay ID'sini işlenmiş olarak kaydetmek (inbox) ya da işlemi zaten idempotent yapmak.
+Outbox **at-least-once** çalışır: olayın kaybolmayacağını garanti eder, tek kez gideceğini değil. Tekrarın en az üç kaynağı var. Birincisi, publisher olayı Kafka'ya gönderip `published_at`'i işaretleyemeden çökerse (bölüm 3). İkincisi, Kafka producer'ı ağ hatası yüzünden yeniden gönderirse (idempotent producer bunu yalnızca tek bir oturum içinde engelliyor). Üçüncüsü, consumer mesajı işleyip offset'i commit edemeden çökerse. CDC'de de durum aynı: Kafka Connect offset'ini commit etmeden çökerse olay yeniden okunuyor. Bu tekrarlar sistemin doğasında var, çözümü de consumer'da: işlenen olayın ID'sini kaydedip tekrarını atlamak (inbox) ya da işlemin kendisini idempotent yapmak.
 
 **Polling ile CDC arasında ne zaman hangisini seçersin?**
 
-Varsayılan seçimim **polling**: bir sınıf ve bir sorgu, ayrı bir sistem yok, birkaç yüz ms gecikme çoğu iş için (e-posta, bildirim) sorun değil. Kısmi index ve temizlik job'ı ile yükü de kontrol altında. **CDC'yi** şu durumlarda seçerim: gecikme kritikse, olay hacmi polling sorgularını pahalı hale getirecek kadar yüksekse, birden çok servis/tablo için ortak bir olay altyapısı kuruluyorsa ya da ekip zaten Kafka Connect işletiyorsa. Bedeli ayrı bir sistemi izlemek; özellikle durmuş bir connector'ın replication slot yüzünden Postgres diskini doldurabileceğini bilmek.
+Varsayılan seçimim **polling**. Tek bir sınıf ve tek bir sorgudan oluşuyor, işletilecek ayrı bir sistem gerektirmiyor ve birkaç yüz milisaniyelik gecikme çoğu iş için (e-posta, bildirim) sorun değil. Kısmi index ve temizlik job'ı ile veritabanı yükü de kontrol altında kalıyor. **CDC'yi** şu durumlarda seçerim: gecikme kritikse, olay hacmi polling sorgularını pahalı hale getirecek kadar yüksekse, birden çok servis/tablo için ortak bir olay altyapısı kuruluyorsa ya da ekip zaten Kafka Connect işletiyorsa. Bedeli, ayrı bir sistemi izlemek zorunda kalmak. Özellikle durmuş bir connector'ın, replication slot yüzünden Postgres'in diskini doldurabileceğini bilmek gerekiyor.
 
 **Outbox, olayların sırasını nasıl korur ve nerede bozabilir?**
 
-Koruduğu yer: olaylar outbox'a commit sırasıyla yazılıyor, tek publisher `ORDER BY id` ile okuyup **sırayla ve senkron** (`.get()`) gönderiyor; key = `aggregate_id` olduğu için aynı kullanıcının olayları Kafka'da aynı partition'a, yani yazıldığı sırayla consumer'a gidiyor. CDC de WAL'ı commit sırasıyla okuyor.
+Koruduğu yer: olaylar outbox'a commit sırasıyla yazılıyor. Tek bir publisher onları `ORDER BY id` ile okuyup **sırayla ve senkron** olarak (`.get()` ile) gönderiyor. Mesaj key'i `aggregate_id` olduğu için aynı kullanıcının olayları Kafka'da aynı partition'a düşüyor ve consumer'a yazıldıkları sırayla ulaşıyor. CDC de WAL'ı commit sırasıyla okuyor.
 
 Bozabileceği yerler:
 - **Birden çok publisher (`SKIP LOCKED`):** aynı kullanıcının iki olayı farklı publisher'lara düşerse paralel gönderilir; sonraki olay önce gidebilir.
-- **Asenkron gönderim:** `.get()` olmadan gönderip bir mesaj başarısız olursa, retry'da kendinden sonraki mesajların arkasına düşer.
-- **Duplicate:** çökme sonrası tekrar gönderilen eski bir olay, ondan sonraki olaylardan **sonra** yeniden gelir (A, B, A).
-- **ID sırası ≠ commit sırası:** `IDENTITY` değeri INSERT anında alınıyor; uzun süren bir transaction'ın düşük id'li satırı, kendinden sonra commit olan yüksek id'li satırdan **sonra** görünür hale gelir. Polling publisher yüksek id'yi önce yayınlamış olabilir. (CDC'de bu sorun yok, WAL commit sırası.)
+- **Asenkron gönderim:** Mesajlar `.get()` ile beklenmeden gönderilir ve biri başarısız olursa, yeniden gönderildiğinde kendinden sonraki mesajların arkasına düşer.
+- **Tekrar:** Çöküş sonrası yeniden gönderilen eski bir olay, kendisinden sonraki olaylardan **sonra** tekrar gelir (A, B, A).
+- **ID sırası commit sırası değildir:** `IDENTITY` değeri INSERT anında alınıyor. Uzun süren bir transaction'ın düşük id'li satırı, kendisinden sonra commit olan yüksek id'li bir satırdan **sonra** görünür hale gelebilir ve polling publisher yüksek id'li olayı önce yayınlamış olabilir. CDC'de bu sorun yok, çünkü WAL commit sırasını izliyor.
 
-Bu yüzden sıranın önemli olduğu consumer'lar olaydaki bir sürüm/sıra numarasına bakıp eskiyi atlayabilmeli.
+Bu yüzden sıranın önemli olduğu consumer'lar, olaydaki bir sürüm ya da sıra numarasına bakıp kendisinden eski bir olayı atlayabilmeli.
