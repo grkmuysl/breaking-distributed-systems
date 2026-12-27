@@ -96,7 +96,7 @@ class CourierFlowTest {
 
     // Siparişi gerçek yoldan ACCEPTED durumuna getir: ödeme bloke edildi, restoran kabul etti
     private UUID acceptedOrder(String customerId) {
-        UUID orderId = orderService.place(customerId, "pizza-place", 25050).getId();
+        UUID orderId = orderService.place(customerId, "pizza-place", TestOrders.oneLine(25050)).getId();
         publish("payment.events", "PaymentAuthorized", orderId, """
                 {"orderId":"%s","paymentId":"%s"}""".formatted(orderId, UUID.randomUUID()));
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->

@@ -3,6 +3,8 @@ package com.gorkemuysal.food.restaurant;
 import jakarta.persistence.*;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 // Mutfak fişi: restoranın ekranına düşen "şu sipariş geldi, kabul ediyor musun?" kaydı.
@@ -19,6 +21,11 @@ public class Ticket {
     private String restaurantId;
     private long totalKurus;
 
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "ticket_lines", joinColumns = @JoinColumn(name = "ticket_id"))
+    @OrderColumn(name = "line_no")
+    private List<TicketLine> lines = new ArrayList<>();
+
     @Enumerated(EnumType.STRING)
     private TicketStatus status;
 
@@ -27,11 +34,12 @@ public class Ticket {
     protected Ticket() {
     }
 
-    public Ticket(UUID orderId, String restaurantId, long totalKurus) {
+    public Ticket(UUID orderId, String restaurantId, List<TicketLine> lines) {
         this.id = UUID.randomUUID();
         this.orderId = orderId;
         this.restaurantId = restaurantId;
-        this.totalKurus = totalKurus;
+        this.lines = new ArrayList<>(lines);
+        this.totalKurus = lines.stream().mapToLong(TicketLine::lineTotalKurus).sum();
         this.status = TicketStatus.WAITING;
         this.createdAt = Instant.now();
     }
@@ -40,6 +48,7 @@ public class Ticket {
     public UUID getOrderId() { return orderId; }
     public String getRestaurantId() { return restaurantId; }
     public long getTotalKurus() { return totalKurus; }
+    public List<TicketLine> getLines() { return List.copyOf(lines); }
     public TicketStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
 }

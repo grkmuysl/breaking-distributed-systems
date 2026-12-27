@@ -84,7 +84,8 @@ class TicketDecisionTest {
 
     private UUID openTicket() {
         UUID orderId = UUID.randomUUID();
-        tickets.save(new Ticket(orderId, "pizza-place", 25050));
+        tickets.save(new Ticket(orderId, "pizza-place",
+                List.of(new TicketLine(UUID.randomUUID(), "Margherita", 25050, 1))));
         return orderId;
     }
 

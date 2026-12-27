@@ -10,6 +10,7 @@ import com.gorkemuysal.food.order.OrderEvents.*;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -33,10 +34,10 @@ public class OrderService {
 
     // Sipariş ve "bloke et" komutu AYNI işlemde yazılır: ya ikisi birden kalıcı olur ya hiçbiri.
     @Transactional
-    public Order place(String customerId, String restaurantId, long totalKurus) {
-        Order order = orders.save(new Order(customerId, restaurantId, totalKurus));
+    public Order place(String customerId, String restaurantId, List<OrderLine> lines) {
+        Order order = orders.save(new Order(customerId, restaurantId, lines));
         outbox.add("payment.commands", order.getId(),
-                new AuthorizePayment(order.getId(), customerId, totalKurus));
+                new AuthorizePayment(order.getId(), customerId, order.getTotalKurus()));
         return order;
     }
 
@@ -48,7 +49,8 @@ public class OrderService {
 
         if (moved) {
             outbox.add("restaurant.commands", orderId,
-                    new RequestRestaurantApproval(orderId, order.getRestaurantId(), order.getTotalKurus()));
+                    new RequestRestaurantApproval(orderId, order.getRestaurantId(), order.getTotalKurus(),
+                            order.getLines()));
         } else if (order.getStatus() == OrderStatus.CANCELLED) {
             // Para, sipariş iptal edildikten sonra bloke edildi: telafi et.
             log.info("order {} already cancelled, releasing late payment hold", orderId);

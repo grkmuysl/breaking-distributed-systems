@@ -3,6 +3,8 @@ package com.gorkemuysal.food.order;
 import jakarta.persistence.*;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -16,7 +18,14 @@ public class Order {
     private String restaurantId;
 
     // Para kuruş olarak tam sayı: 250,50 TL = 25050. Kayan noktada yuvarlama hatası olmaz.
+    // Satırlardan hesaplanır; istemciden gelmez.
     private long totalKurus;
+
+    // Ayrı bir tabloda (order_lines) tutulur. EAGER: sipariş JSON'a çevrilirken satırlar da hazır olsun.
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "order_lines", joinColumns = @JoinColumn(name = "order_id"))
+    @OrderColumn(name = "line_no")
+    private List<OrderLine> lines = new ArrayList<>();
 
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
@@ -29,20 +38,21 @@ public class Order {
     protected Order() {
     }
 
-    public Order(String customerId, String restaurantId, long totalKurus) {
+    public Order(String customerId, String restaurantId, List<OrderLine> lines) {
         this.id = UUID.randomUUID();
         this.customerId = customerId;
         this.restaurantId = restaurantId;
-        this.totalKurus = totalKurus;
+        this.lines = new ArrayList<>(lines);
+        this.totalKurus = lines.stream().mapToLong(OrderLine::lineTotalKurus).sum();
         this.status = OrderStatus.PAYMENT_PENDING;
         this.createdAt = Instant.now();
     }
-
 
     public UUID getId() { return id; }
     public String getCustomerId() { return customerId; }
     public String getRestaurantId() { return restaurantId; }
     public long getTotalKurus() { return totalKurus; }
+    public List<OrderLine> getLines() { return List.copyOf(lines); }
     public OrderStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getDeadline() { return deadline; }

@@ -31,7 +31,7 @@ class RestaurantAcceptedTest {
     @Test
     void restaurantAccepts_orderAccepted_andCaptureRequestedOnce() {
         // Ödeme bloke edilmiş, sipariş restoranın cevabını bekliyor
-        Order order = orderService.place("frank", "pizza-place", 25050);
+        Order order = orderService.place("frank", "pizza-place", TestOrders.oneLine(25050));
         tx.executeWithoutResult(s ->
                 orders.transition(order.getId(), OrderStatus.PAYMENT_PENDING, OrderStatus.AWAITING_RESTAURANT));
 

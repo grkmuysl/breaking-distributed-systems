@@ -30,7 +30,7 @@ class RestaurantTimeoutTest {
 
     @Test
     void restaurantSilent_orderCancelledAfterDeadline_lateAcceptIgnored() {
-        Order order = orderService.place("gina", "sleepy-kitchen", 25050);
+        Order order = orderService.place("gina", "sleepy-kitchen", TestOrders.oneLine(25050));
         publish("payment.events", "PaymentAuthorized", order.getId(), """
                 {"orderId":"%s","paymentId":"%s"}""".formatted(order.getId(), UUID.randomUUID()));
 

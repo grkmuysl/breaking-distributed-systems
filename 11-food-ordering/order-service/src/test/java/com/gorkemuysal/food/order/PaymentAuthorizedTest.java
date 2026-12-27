@@ -10,6 +10,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -29,21 +32,32 @@ class PaymentAuthorizedTest {
     @Autowired KafkaTemplate<String, String> kafka;
     @Autowired TransactionTemplate tx;
     @Autowired ProcessedMessageRepository inbox;
+    @Autowired
+    JsonMapper json;
 
     @Test
     void paymentAuthorized_movesOrderToRestaurant() {
-        Order order = orderService.place("alice", "pizza-place", 25050);
+        Order order = orderService.place("alice", "pizza-place", TestOrders.oneLine(25050));
 
         publishPaymentAuthorized(order.getId());
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
                 assertThat(statusOf(order.getId())).isEqualTo(OrderStatus.AWAITING_RESTAURANT));
         assertThat(typesInOutbox(order.getId())).contains("RequestRestaurantApproval");
+
+
+        // Restoran fişte satırları ve sipariş anındaki birim fiyatları görür
+        String approval = outbox.findByAggregateId(order.getId()).stream()
+                .filter(e -> e.getType().equals("RequestRestaurantApproval")).findFirst().orElseThrow().getPayload();
+        JsonNode line = json.readTree(approval).get("lines").get(0);
+        assertThat(line.get("name").asString()).isEqualTo("Test pizza");
+        assertThat(line.get("unitPriceKurus").asLong()).isEqualTo(25050);
+        assertThat(line.get("quantity").asInt()).isEqualTo(1);
     }
 
     @Test
     void paymentAuthorizedAfterCancel_keepsCancelled_andReleasesHold() {
-        Order order = orderService.place("bob", "pizza-place", 18000);
+        Order order = orderService.place("bob", "pizza-place", TestOrders.oneLine(18000));
         // Sipariş, ödeme cevabı gelmeden iptal edildi (ileride bunu zamanlayıcı yapacak)
         tx.executeWithoutResult(s -> orders.transition(order.getId(), OrderStatus.PAYMENT_PENDING, OrderStatus.CANCELLED));
 

@@ -17,16 +17,18 @@ class RestaurantCommandListener {
     private static final Logger log = LoggerFactory.getLogger(RestaurantCommandListener.class);
 
     private final TicketRepository tickets;
+    private final TicketService ticketService;
     private final Inbox inbox;
     private final JsonMapper json;
 
-    RestaurantCommandListener(TicketRepository tickets, Inbox inbox, JsonMapper json) {
+    RestaurantCommandListener(TicketRepository tickets, TicketService ticketService, Inbox inbox, JsonMapper json) {
         this.tickets = tickets;
+        this.ticketService = ticketService;
         this.inbox = inbox;
         this.json = json;
     }
 
-    // Inbox kaydı ve fiş aynı işlemde yazılır: ya ikisi birden kalıcı olur ya hiçbiri.
+    // Inbox kaydı, fiş ve (varsa) ret olayı aynı işlemde yazılır: ya hepsi kalıcı olur ya hiçbiri.
     @KafkaListener(topics = "restaurant.commands", groupId = "restaurant-service")
     @Transactional
     void on(ConsumerRecord<String, String> record) {
@@ -38,9 +40,7 @@ class RestaurantCommandListener {
 
         switch (type) {
             case "RequestRestaurantApproval" -> {
-                RequestRestaurantApproval command = json.readValue(record.value(), RequestRestaurantApproval.class);
-                tickets.save(new Ticket(command.orderId(), command.restaurantId(), command.totalKurus()));
-                log.info("ticket opened for order {} at {}", command.orderId(), command.restaurantId());
+                ticketService.open(json.readValue(record.value(), RequestRestaurantApproval.class));
             }
             case "CancelTicket" -> {
                 CancelTicket command = json.readValue(record.value(), CancelTicket.class);

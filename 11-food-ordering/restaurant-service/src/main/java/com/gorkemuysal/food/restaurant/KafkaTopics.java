@@ -17,4 +17,11 @@ class KafkaTopics {
     NewTopic restaurantEvents() {
         return TopicBuilder.name("restaurant.events").partitions(3).replicas(1).build();
     }
+
+    // Sıkıştırılmış (compacted) topic: Kafka her anahtar (ürün) için en az SON mesajı sonsuza kadar saklar,
+    // eskileri zamanla siler. Yeni bir okuyucu baştan okuyarak menünün güncel hâlinin tamamını öğrenir.
+    @Bean
+    NewTopic restaurantMenu() {
+        return TopicBuilder.name("restaurant.menu").partitions(3).replicas(1).compact().build();
+    }
 }

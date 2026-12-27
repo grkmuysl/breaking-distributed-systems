@@ -20,7 +20,7 @@ class OutboxTest {
 
     @Test
     void placingOrder_writesAuthorizeCommandToOutbox() {
-        Order order = orderService.place("alice", "pizza-place", 25050);
+        Order order = orderService.place("alice", "pizza-place", TestOrders.oneLine(25050));
 
         List<OutboxEvent> events = outbox.findByAggregateId(order.getId());
 

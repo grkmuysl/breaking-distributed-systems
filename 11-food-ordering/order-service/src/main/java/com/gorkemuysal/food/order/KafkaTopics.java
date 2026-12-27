@@ -43,4 +43,11 @@ class KafkaTopics {
         return TopicBuilder.name("order.events").partitions(3).replicas(1).build();
     }
 
+    // Restoranın menü topic'i. Sahibi restoran; burada da tanımlıyoruz ki order tek başına başladığında
+    // da var olsun. Ayarlar restorandakiyle aynı olmalı: sıkıştırılmış, ürün başına son mesaj kalır.
+    @Bean
+    NewTopic restaurantMenu() {
+        return TopicBuilder.name("restaurant.menu").partitions(3).replicas(1).compact().build();
+    }
+
 }

@@ -31,7 +31,7 @@ class RestaurantRejectedTest {
     @Test
     void restaurantRejects_orderCancelled_andHoldReleasedOnce() {
         // Ödeme bloke edilmiş, sipariş restoranın cevabını bekliyor
-        Order order = orderService.place("dave", "pizza-place", 25050);
+        Order order = orderService.place("dave", "pizza-place", TestOrders.oneLine(25050));
         tx.executeWithoutResult(s ->
                 orders.transition(order.getId(), OrderStatus.PAYMENT_PENDING, OrderStatus.AWAITING_RESTAURANT));
 

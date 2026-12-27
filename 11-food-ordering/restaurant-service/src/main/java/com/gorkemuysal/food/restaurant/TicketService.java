@@ -1,9 +1,14 @@
 package com.gorkemuysal.food.restaurant;
 
 import com.gorkemuysal.food.messaging.Outbox;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -16,12 +21,39 @@ class TicketService {
         NOT_FOUND
     }
 
-    private final TicketRepository tickets;
-    private final Outbox outbox;
+    private static final Logger log = LoggerFactory.getLogger(TicketService.class);
 
-    TicketService(TicketRepository tickets, Outbox outbox) {
+    private final TicketRepository tickets;
+    private final MenuItemRepository menu;
+    private final Outbox outbox;
+    private final Duration priceGrace;
+
+    TicketService(TicketRepository tickets, MenuItemRepository menu, Outbox outbox,
+                  @Value("${restaurant.price-grace:5m}") Duration priceGrace) {
         this.tickets = tickets;
+        this.menu = menu;
         this.outbox = outbox;
+        this.priceGrace = priceGrace;
+    }
+
+    // Fişi aç. Satırlardan biri menümüzde yoksa ya da fiyatı kabul edilemezse fiş hemen reddedilir:
+    // mutfağın önüne yanlış fiyatlı bir sipariş düşmez, order da parayı serbest bırakır.
+    // Çağıran işlemin içinde çalışır: fiş, ret ve olay birlikte yazılır.
+    void open(RequestRestaurantApproval command) {
+        tickets.save(new Ticket(command.orderId(), command.restaurantId(), command.lines()));
+
+        Instant now = Instant.now();
+        boolean pricesOk = command.lines().stream().allMatch(line -> menu.findById(line.itemId())
+                .filter(item -> item.getRestaurantId().equals(command.restaurantId()))
+                .map(item -> item.honors(line.unitPriceKurus(), now, priceGrace))
+                .orElse(false));
+
+        if (pricesOk) {
+            log.info("ticket opened for order {} at {}", command.orderId(), command.restaurantId());
+        } else {
+            log.warn("order {} has an unknown item or a price we no longer honor, rejecting", command.orderId());
+            decide(command.orderId(), TicketStatus.REJECTED);
+        }
     }
 
     @Transactional

@@ -26,7 +26,7 @@ class OrderEventsTest {
 
     @Test
     void happyPath_customerToldAtEachStep_inOrder() {
-        UUID orderId = orderService.place("lale", "pizza-place", 25050).getId();
+        UUID orderId = orderService.place("lale", "pizza-place", TestOrders.oneLine(25050)).getId();
         orderService.onPaymentAuthorized(orderId);
         orderService.onRestaurantAccepted(orderId);
         orderService.onCourierAssigned(orderId);
@@ -41,7 +41,7 @@ class OrderEventsTest {
 
     @Test
     void restaurantRejects_customerToldWhy() {
-        UUID orderId = orderService.place("mert", "pizza-place", 25050).getId();
+        UUID orderId = orderService.place("mert", "pizza-place", TestOrders.oneLine(25050)).getId();
         orderService.onPaymentAuthorized(orderId);
         orderService.onRestaurantRejected(orderId);
 
@@ -52,7 +52,7 @@ class OrderEventsTest {
 
     @Test
     void lateRestaurantAcceptance_afterCancellation_customerNotToldAccepted() {
-        UUID orderId = orderService.place("nil", "pizza-place", 25050).getId();
+        UUID orderId = orderService.place("nil", "pizza-place", TestOrders.oneLine(25050)).getId();
         orderService.onPaymentAuthorized(orderId);
         orderService.onRestaurantTimeout(orderId);    // süre doldu, iptal
         orderService.onRestaurantAccepted(orderId);   // restoranın kabulü geç geldi
@@ -65,7 +65,7 @@ class OrderEventsTest {
 
     @Test
     void paymentDeclined_customerToldWhy() {
-        UUID orderId = orderService.place("oya", "pizza-place", 25050).getId();
+        UUID orderId = orderService.place("oya", "pizza-place", TestOrders.oneLine(25050)).getId();
         orderService.onPaymentDeclined(orderId);
 
         assertThat(orderEvents(orderId)).extracting(OutboxEvent::getType).containsExactly("OrderCancelled");
@@ -75,7 +75,7 @@ class OrderEventsTest {
 
     @Test
     void sameStepTwice_customerToldOnce() {
-        UUID orderId = orderService.place("pelin", "pizza-place", 25050).getId();
+        UUID orderId = orderService.place("pelin", "pizza-place", TestOrders.oneLine(25050)).getId();
         orderService.onPaymentAuthorized(orderId);
         orderService.onRestaurantAccepted(orderId);
         orderService.onRestaurantAccepted(orderId);

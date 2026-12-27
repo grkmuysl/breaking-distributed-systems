@@ -26,7 +26,7 @@ class PaymentFailedTest {
 
     @Test
     void paymentFailed_cancelsOrder() {
-        Order order = orderService.place("carol", "pizza-place", 25050);
+        Order order = orderService.place("carol", "pizza-place", TestOrders.oneLine(25050));
 
         ProducerRecord<String, String> record = new ProducerRecord<>("payment.events", order.getId().toString(),
                 """

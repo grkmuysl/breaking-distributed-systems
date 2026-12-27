@@ -27,7 +27,7 @@ class OutboxRelayTest {
 
     @Test
     void relayPublishesCommandToKafka_andMarksEnvelope() {
-        Order order = orderService.place("alice", "pizza-place", 25050);
+        Order order = orderService.place("alice", "pizza-place", TestOrders.oneLine(25050));
         String key = order.getId().toString();
 
         // payment servisi gibi davranan bir dinleyici
