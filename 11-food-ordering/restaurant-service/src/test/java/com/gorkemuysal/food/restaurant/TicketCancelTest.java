@@ -85,7 +85,8 @@ class TicketCancelTest {
     }
 
     private TicketStatus statusOf(UUID orderId) {
-        return tickets.findByOrderId(orderId).getFirst().getStatus();
+        // Kayıt henüz yoksa AssertionError: await() bunu "tekrar dene" sayar (NoSuchElementException saymaz)
+        return assertThat(tickets.findByOrderId(orderId)).singleElement().actual().getStatus();
     }
 
     private List<String> eventTypes(UUID orderId) {

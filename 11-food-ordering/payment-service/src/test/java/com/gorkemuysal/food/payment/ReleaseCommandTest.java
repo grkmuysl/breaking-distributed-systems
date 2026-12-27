@@ -50,8 +50,8 @@ class ReleaseCommandTest {
                 {"orderId":"%s"}""".formatted(orderId));
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
-                assertThat(payments.findByOrderId(orderId).getFirst().getStatus())
-                        .isEqualTo(PaymentStatus.RELEASED));
+                assertThat(payments.findByOrderId(orderId)).singleElement()
+                        .extracting(Payment::getStatus).isEqualTo(PaymentStatus.RELEASED));
         assertThat(bank.releasedAuthorizations()).contains("authorize-" + orderId);
         // İlk deneme 503 aldı, ikincisi kabul edildi: aynı anahtarla en az iki kez gönderildi
         assertThat(bank.receivedKeys())

@@ -54,7 +54,8 @@ class RefundTest {
     }
 
     private PaymentStatus statusOf(UUID orderId) {
-        return payments.findByOrderId(orderId).getFirst().getStatus();
+        // Kayıt henüz yoksa AssertionError: await() bunu "tekrar dene" sayar (NoSuchElementException saymaz)
+        return assertThat(payments.findByOrderId(orderId)).singleElement().actual().getStatus();
     }
 
     private UUID authorizeAndCapture(String customerId) {

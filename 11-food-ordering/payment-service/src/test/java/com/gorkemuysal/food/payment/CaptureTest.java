@@ -27,8 +27,8 @@ class CaptureTest {
         UUID orderId = authorizeAndCapture("erin");
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
-                assertThat(payments.findByOrderId(orderId).getFirst().getStatus())
-                        .isEqualTo(PaymentStatus.CAPTURED));
+                assertThat(payments.findByOrderId(orderId)).singleElement()
+                        .extracting(Payment::getStatus).isEqualTo(PaymentStatus.CAPTURED));
         assertThat(bank.chargesFor("authorize-" + orderId)).isEqualTo(1);
     }
 
@@ -37,8 +37,8 @@ class CaptureTest {
         UUID orderId = authorizeAndCapture("slow-capture");
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
-                assertThat(payments.findByOrderId(orderId).getFirst().getStatus())
-                        .isEqualTo(PaymentStatus.CAPTURED));
+                assertThat(payments.findByOrderId(orderId)).singleElement()
+                        .extracting(Payment::getStatus).isEqualTo(PaymentStatus.CAPTURED));
 
         // Tahsilat isteği en az iki kez gitti (ilk cevap kayboldu), ama para yalnızca bir kez çekildi
         assertThat(bank.receivedKeys())

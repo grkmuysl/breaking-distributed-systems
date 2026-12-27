@@ -95,7 +95,8 @@ class DeliveryCancelTest {
     }
 
     private DeliveryStatus statusOf(UUID orderId) {
-        return deliveries.findByOrderId(orderId).getFirst().getStatus();
+        // Kayıt henüz yoksa AssertionError: await() bunu "tekrar dene" sayar (NoSuchElementException saymaz)
+        return assertThat(deliveries.findByOrderId(orderId)).singleElement().actual().getStatus();
     }
 
     private static void awaitThen(CyclicBarrier barrier, Runnable action) {
