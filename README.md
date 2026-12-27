@@ -13,6 +13,7 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 | 08 | [trip-booking](08-trip-booking) | Orchestration saga, durum makinesi, timeout, pivot adım | ✅ |
 | 09 | [checkout-service](09-checkout-service) | Timeout, retry fırtınası, circuit breaker, bulkhead, mutabakat | ✅ |
 | 10 | [trip-tracing](10-trip-tracing) | Uçtan uca tracing, outbox ve trace context, traceId/sagaId logları, Grafana panosu | ✅ |
+| 11 | [food-ordering](11-food-ordering) | Bitirme: 5 servis, saga, outbox/inbox, idempotency, Testcontainers ile çöküş ve kaos testleri, tutarlılık denetimi | ✅ |
 ...
 
 ## Öğrendiklerim
@@ -82,3 +83,11 @@ Dağıtık sistem problemlerini önce bozup sonra düzelttiğim projeler.
 - Her log satırına `traceId` ve `sagaId` ekledim. traceId ile arama 5 satır getirdi, sagaId ile 10: timeout ve telafi ayrı trace'lerde. Bir saga birden fazla trace'ten oluşabiliyor.
 - Saga süresi, telafi oranı, timeout ve consumer lag için Prometheus + Grafana panosu kurdum. Geri dönen sagalar daha az adım atmasına rağmen telafi mesajları yüzünden ~0,35 sn daha uzun sürüyor. Yolda Türkçe locale yüzünden `outcome="faıled"` yazan bir bug çıktı.
 - [Detaylar ve ölçümler →](10-trip-tracing/README.md)
+
+### 11 · Food Ordering (bitirme)
+- Beş servis (order, payment, restaurant, courier, notification), her birinin kendi veritabanı; şef order, bildirimler koreografi. Outbox, inbox (`tür:siparişId`), şartlı UPDATE, bankaya ve istemciden gelen idempotency anahtarları, DLT, menü kopyası ve outbox üzerinden taşınan tracing.
+- Para iki kez çekilmesin diye beş ayrı tekrar kaynağı saydım (istemci, relay, Kafka, banka çağrısı, kurtarma işi) ve her birine ayrı bir idempotency mekanizması koydum. Banka anahtarını rastgele yapınca, banka cevap verirken payment'ı öldüren test **2 bloke** buldu; siparişten türeyen anahtarla 1.
+- "Var mı diye bak, yoksa yaz" eşzamanlı isteklerde kaybediyor: benzersizlik kısıtı olmadan aynı anahtarlı iki eşzamanlı sipariş isteği ilk turda **2 sipariş** üretti. Asıl korumayı veritabanı kısıtı sağlıyor.
+- Sistem testleri gerçek container'ları `docker kill` ile öldürüyor. Kaos testi (24 sipariş, 6 öldürme, Kafka dahil) tek bir seed'den üretiliyor; dış denetçi beş veritabanını okuyup D1–D7 kurallarını kontrol ediyor.
+- Kaos testinin bulduğu hata kodda değildi: SIGKILL ile ölen tüketiciyi Kafka 45 sn bekledi, restoran partition'larını ~80 sn sonra aldı ve 90 sn'lik restoran süresi doldu. Saga'nın zaman aşımları altyapının toparlanma süresinden uzun olmalı.
+- [Detaylar, ADR'ler ve blog yazısı →](11-food-ordering/README.md)
