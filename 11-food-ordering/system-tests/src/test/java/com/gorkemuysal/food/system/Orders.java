@@ -37,9 +37,12 @@ final class Orders {
     static UUID place(String customerId, String restaurantId, UUID item) {
         // Menü kopyası order'a Kafka ile gelene kadar sipariş 400 (UNKNOWN_ITEM) alır; gelince 201
         AtomicReference<HttpResponse<String>> placed = new AtomicReference<>();
+        // Anahtar döngünün DIŞINDA, bir kez üretilir: bütün tekrar denemeler aynı anahtarı taşır. Order isteği
+        // işleyip cevap veremeden ölürse, tekrar deneme yeni bir sipariş değil ilk siparişi alır.
+        String idempotencyKey = UUID.randomUUID().toString();
         // ignoreExceptions: order o an ölü olabilir (kaos testi); bağlantı hatası da "henüz değil" sayılır
         await().atMost(Duration.ofSeconds(90)).ignoreExceptions().untilAsserted(() -> {
-            placed.set(send("POST", FoodSystem.url(FoodSystem.ORDER) + "/orders", """
+            placed.set(send("POST", FoodSystem.url(FoodSystem.ORDER) + "/orders", idempotencyKey, """
                     {"customerId":"%s","restaurantId":"%s","expectedTotalKurus":9000,
                      "lines":[{"itemId":"%s","quantity":1}]}""".formatted(customerId, restaurantId, item)));
             assertThat(placed.get().statusCode()).isEqualTo(201);
@@ -50,12 +53,19 @@ final class Orders {
     }
 
     static HttpResponse<String> send(String method, String url, String json) {
+        return send(method, url, null, json);
+    }
+
+    // idempotencyKey null ise başlık gönderilmez
+    static HttpResponse<String> send(String method, String url, String idempotencyKey, String json) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/json")
+                .method(method, HttpRequest.BodyPublishers.ofString(json));
+        if (idempotencyKey != null) {
+            request.header("Idempotency-Key", idempotencyKey);
+        }
         try {
-            return http.send(HttpRequest.newBuilder(URI.create(url))
-                            .header("Content-Type", "application/json")
-                            .method(method, HttpRequest.BodyPublishers.ofString(json))
-                            .build(),
-                    HttpResponse.BodyHandlers.ofString());
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

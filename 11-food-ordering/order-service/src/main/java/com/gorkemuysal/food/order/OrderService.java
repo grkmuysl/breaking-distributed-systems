@@ -35,10 +35,19 @@ public class OrderService {
         this.courierTimeout = courierTimeout;
     }
 
-    // Sipariş ve "bloke et" komutu AYNI işlemde yazılır: ya ikisi birden kalıcı olur ya hiçbiri.
+    // Anahtarsız sipariş: tekrar denenmeyen iç çağrılar (testler) için
     @Transactional
     public Order place(String customerId, String restaurantId, List<OrderLine> lines) {
-        Order order = orders.save(new Order(customerId, restaurantId, lines, traces.current()));
+        return place(customerId, restaurantId, lines, null);
+    }
+
+    // Sipariş ve "bloke et" komutu AYNI işlemde yazılır: ya ikisi birden kalıcı olur ya hiçbiri.
+    // saveAndFlush: aynı anahtarla yazılmış bir sipariş varsa benzersizlik ihlali işlem bitmeden, burada
+    // DataIntegrityViolationException olarak çıksın; çağıran onu yakalayıp ilk siparişi dönebilsin.
+    @Transactional
+    public Order place(String customerId, String restaurantId, List<OrderLine> lines, String idempotencyKey) {
+        Order order = orders.saveAndFlush(
+                new Order(customerId, restaurantId, lines, idempotencyKey, traces.current()));
         outbox.add("payment.commands", order.getId(),
                 new AuthorizePayment(order.getId(), customerId, order.getTotalKurus()));
         return order;

@@ -39,10 +39,16 @@ public class Order {
     // bir iş yaptığında (ör. süre doldu, iptal) aynı trace'e devam etsin diye saklanır. Yoksa null.
     private String traceparent;
 
+    // İstemcinin "Sipariş ver" basışına verdiği anahtar (Idempotency-Key başlığı). Aynı basışın tekrar denemeleri
+    // aynı anahtarı taşır. Benzersizlik kısıtı asıl korumadır: aynı anda gelen iki istekten yalnızca biri yazabilir.
+    // Anahtarsız (null) siparişler kısıta takılmaz; Postgres'te birden çok null benzersizliği bozmaz.
+    @Column(unique = true)
+    private String idempotencyKey;
+
     protected Order() {
     }
 
-    public Order(String customerId, String restaurantId, List<OrderLine> lines , String traceparent) {
+    public Order(String customerId, String restaurantId, List<OrderLine> lines, String idempotencyKey, String traceparent){
         this.id = UUID.randomUUID();
         this.customerId = customerId;
         this.restaurantId = restaurantId;
@@ -51,6 +57,7 @@ public class Order {
         this.status = OrderStatus.PAYMENT_PENDING;
         this.createdAt = Instant.now();
         this.traceparent = traceparent;
+        this.idempotencyKey = idempotencyKey;
     }
 
     public UUID getId() { return id; }

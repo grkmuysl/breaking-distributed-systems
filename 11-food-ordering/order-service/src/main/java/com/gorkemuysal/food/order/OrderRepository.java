@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface OrderRepository extends JpaRepository<Order, UUID> {
@@ -32,6 +33,8 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             where o.id = :id and o.status = com.gorkemuysal.food.order.OrderStatus.AWAITING_RESTAURANT""")
     int startWaitingForCourier(UUID id, Instant deadline);
 
+    // Bu anahtarla daha önce verilmiş sipariş
+    Optional<Order> findByIdempotencyKey(String idempotencyKey);
     // Son tarihi geçmiş, hâlâ verilen durumda bekleyen siparişler
     List<Order> findTop50ByStatusAndDeadlineBefore(OrderStatus status, Instant now);
 }

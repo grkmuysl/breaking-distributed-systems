@@ -68,6 +68,7 @@ class TracingTest {
                 .post().uri("/orders")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("traceparent", "00-" + traceId + "-" + randomHex(8) + "-01")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .body("""
                         {"customerId":"mert","restaurantId":"pizza-place","expectedTotalKurus":18000,
                          "lines":[{"itemId":"%s","quantity":1}]}""".formatted(pizza))

@@ -50,6 +50,7 @@ class KafkaOutageTest {
             var response = RestClient.create("http://localhost:" + port)
                     .post().uri("/orders")
                     .contentType(MediaType.APPLICATION_JSON)
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
                     .body("""
                             {"customerId":"deniz","restaurantId":"pizza-place","expectedTotalKurus":18000,
                              "lines":[{"itemId":"%s","quantity":1}]}""".formatted(pizza))

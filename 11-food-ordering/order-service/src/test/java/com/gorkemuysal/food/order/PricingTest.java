@@ -171,6 +171,7 @@ class PricingTest {
         return RestClient.create("http://localhost:" + port)
                 .post().uri("/orders")
                 .contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .body(body)
                 .exchange((request, response) -> {
                     String text = new String(response.getBody().readAllBytes());

@@ -49,6 +49,7 @@ class SystemSmokeIT {
         try {
             return http.send(HttpRequest.newBuilder(URI.create(url))
                             .header("Content-Type", "application/json")
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                             .method(method, HttpRequest.BodyPublishers.ofString(json))
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
