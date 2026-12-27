@@ -6,26 +6,26 @@
 
 Sistemin içindeki bütün idempotency mekanizmaları sipariş kimliğinden türüyor (inbox anahtarı, banka anahtarı). Ama sipariş kimliği, siparişin kendisi oluşturulurken üretiliyor.
 
-Mobil uygulama "Sipariş ver"e basar. Order siparişi yazar ama cevap yolda kaybolur (ağ kopar, order cevap vermeden ölür). Uygulama tekrar dener, order **yeni bir sipariş ve yeni bir kimlik** üretir. İçerideki hiçbir mekanizma bunu tanımaz: iki sipariş, iki bloke.
+Müşteri mobil uygulamada "Sipariş ver"e basar. Order siparişi yazar, ama cevap yolda kaybolur: ağ kopabilir ya da order cevap vermeden ölebilir. Uygulama isteği tekrar gönderir ve order **yeni bir sipariş ve yeni bir kimlik** üretir. İçerideki mekanizmaların hepsi sipariş kimliğine dayandığı için hiçbiri bunu tanımaz; sonuçta iki sipariş ve iki bloke oluşur.
 
 ## Karar
 
-1. İstemci her "Sipariş ver" basışı için bir anahtar üretir ve bütün tekrar denemelerde **aynı** anahtarı gönderir. Başlık zorunlu; yoksa 400.
-2. Order anahtarı siparişle birlikte saklar. Benzersizlik kısıtı `(customer_id, idempotency_key)` üzerinde.
-3. Akış: önce bu müşterinin bu anahtarla siparişi var mı diye bakılır. Varsa ilk sipariş döner; bu, fiyat kontrolünden **önce** yapılır (arada fiyat değiştiyse bile verilmiş sipariş verilmiştir). Yoksa sipariş `saveAndFlush` ile yazılır.
-4. Aynı anahtarla iki istek **aynı anda** gelirse ikisi de "yok" görür. Benzersizlik kısıtı ikincisini durdurur, işlemi geri alınır (ne sipariş ne "bloke et" komutu yazılır) ve kazanan döner.
-5. İsteğin **parmak izi** de saklanır: müşteri, restoran, beklenen toplam ve ürüne göre sıralanmış satırların SHA-256'sı. Aynı anahtar farklı bir parmak iziyle gelirse **422 `IDEMPOTENCY_KEY_REUSED`** döner. Cevapta sipariş kimliği yoktur.
+1. İstemci her "Sipariş ver" basışı için bir anahtar üretir ve bütün tekrar denemelerde **aynı** anahtarı gönderir. Başlık zorunludur; gönderilmezse istek 400 ile reddedilir.
+2. Order anahtarı siparişle birlikte saklar. Benzersizlik kısıtı `(customer_id, idempotency_key)` çifti üzerindedir.
+3. Önce bu müşterinin bu anahtarla verilmiş bir siparişi var mı diye bakılır. Varsa ilk sipariş döndürülür. Bu kontrol fiyat kontrolünden **önce** yapılır, çünkü arada fiyat değişmiş olsa bile verilmiş bir sipariş verilmiştir. Yoksa yeni sipariş `saveAndFlush` ile hemen veritabanına yazılır.
+4. Aynı anahtarla iki istek **aynı anda** gelirse ikisi de "yok" görür. Benzersizlik kısıtı ikincisinin yazmasını durdurur ve ikinci işlem geri alınır; ne sipariş ne de "bloke et" komutu yazılır. İkinci isteğe kazanan sipariş döndürülür.
+5. İsteğin **parmak izi** de saklanır: müşteri, restoran, beklenen toplam ve ürüne göre sıralanmış satırlardan hesaplanan bir SHA-256 özeti. Aynı anahtar farklı bir parmak iziyle gelirse **422 `IDEMPOTENCY_KEY_REUSED`** döner ve cevapta sipariş kimliği yer almaz.
 
 ## Alternatifler
 
-- **Yalnızca uygulama tarafı kontrol ("var mı?" sorgusu):** eşzamanlı iki istek ikisi de "yok" görür. `OrderIdempotencyTest`'te kısıt kaldırılınca 20 turluk eşzamanlı test ilk turda iki sipariş üretti.
-- **Global benzersiz anahtar:** başka bir müşteri aynı anahtarı gönderirse benim siparişime çarpar; parmak izi tutarsa siparişim ona döner (bilgi sızıntısı).
-- **Aynı anahtar, farklı sepet → ilkini iptal edip yenisini koymak:** bu bir tekrar deneme değil, sipariş değiştirmedir. İlk sipariş bu arada ilerlemiş olabilir (bloke, restoran kabulü). Değiştirme ayrı, bilinçli bir işlem olarak tasarlanmalı.
-- **Aynı anahtar, farklı sepet → sessizce ilk siparişi dönmek:** müşteri eklediği ürünün de geldiğini sanır.
+- **Yalnızca uygulamada kontrol etmek ("var mı?" sorgusu):** Aynı anda gelen iki isteğin ikisi de "yok" görür. `OrderIdempotencyTest`'te benzersizlik kısıtı kaldırılınca 20 turluk eşzamanlı test daha ilk turda iki sipariş üretti.
+- **Bütün müşteriler için tek bir anahtar alanı:** Başka bir müşteri aynı anahtarı gönderirse benim siparişimle çakışır; parmak izi de tutarsa benim siparişim ona döndürülür ve bilgi sızar.
+- **Aynı anahtar farklı bir sepetle gelince ilk siparişi iptal edip yenisini koymak:** Bu bir tekrar deneme değil, sipariş değiştirmektir. İlk sipariş bu arada ilerlemiş olabilir (para bloke edilmiş, restoran kabul etmiş olabilir). Sipariş değiştirme ayrı ve bilinçli bir işlem olarak tasarlanmalı.
+- **Aynı anahtar farklı bir sepetle gelince sessizce ilk siparişi döndürmek:** Müşteri, sonradan eklediği ürünün de geleceğini sanır.
 
 ## Sonuçlar
 
-- Cevabı kaybolan sipariş isteği güvenle tekrar denenebilir: tek sipariş, tek bloke.
-- Anahtarlar sonsuza kadar saklanıyor. Üretimde bir saklama süresi (ör. 24 saat) ve temizlik gerekir.
-- Anahtarsız siparişler (`place(...)` 3 parametreli, yalnızca iç çağrılar ve testler için) kısıta takılmaz: Postgres'te birden çok `NULL` benzersizliği bozmaz.
+- Cevabı kaybolan bir sipariş isteği güvenle tekrar gönderilebilir; sonuçta tek bir sipariş ve tek bir bloke oluşur.
+- Anahtarlar sonsuza kadar saklanıyor. Üretimde bir saklama süresi (örneğin 24 saat) ve bir temizlik işi gerekir.
+- Anahtarsız siparişler (yalnızca iç çağrılar ve testler için olan 3 parametreli `place(...)`) kısıta takılmaz, çünkü Postgres'te birden fazla `NULL` değer benzersizlik kısıtını bozmaz.
 - **Kimlik doğrulama yok:** `customerId` istek gövdesinden geliyor. Kendini başka bir müşteri olarak tanıtan birini bu karar durdurmaz. Gerçek sistemde müşteri kimliği kimlik doğrulamadan (ör. JWT) alınır, istek gövdesinden değil.
