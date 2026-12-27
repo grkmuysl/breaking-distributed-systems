@@ -60,9 +60,11 @@ Kaos testlerinden sonra her biri bir sorguyla kontrol edilir; sorgu **boş** dö
 | D6 | Teslim edilmiş siparişin parası tahsil edilmemiş olmaz |
 | D7 | Parası tahsil edilmiş sipariş ne ilerliyor, ne teslim edilmiş, ne de iade edilmiş halde olmaz |
 
-D5–D7 iki servisin verisini karşılaştırır. Bu yüzden iki veritabanını da okuyan harici bir denetçiyle kontrol edilir.
+D4–D7 iki servisin verisini karşılaştırır. Bu yüzden iki veritabanını da okuyan harici bir denetçiyle (`system-tests/ConsistencyAuditor`) kontrol edilir. D1–D3 her servisin kendi `ConsistencyAudit` sınıfında da var.
 
 ## 6. Kararlar
+
+Her kararın bağlamı, alternatifleri ve bedeli [`adr/`](adr/README.md) klasöründe.
 
 | # | Karar | Neden | Korunan |
 |---|---|---|---|
@@ -73,9 +75,12 @@ D5–D7 iki servisin verisini karşılaştırır. Bu yüzden iki veritabanını 
 | K5 | Inbox ve siparişten türeyen idempotency anahtarı (`bloke-42`) | Outbox mesajı kaybetmez ama tekrarlayabilir. Inbox bizim tarafı, `Idempotency-Key` bankayı korur. | D2 |
 | K6 | Zaman aşımı "bilinmiyor" sayılır | Durum çağrıdan önce kaydedilir; aynı anahtarla, aralıklar açılarak denenir; sonra bankaya sorulur; süre dolarsa bloke kaldırma koşulsuz gönderilir. | D1, D2, D5 |
 | K7 | OpenTelemetry tracing; her logda traceId ve orderId | traceId tek istek zincirini, orderId siparişin tüm hikâyesini anlatır. Zamanlayıcılar yeni trace başlattığı için ikisi de gerekir. traceId outbox satırında saklanır, yoksa relay'de kopar. | Teşhis |
+| K8 | Fiyat order'daki menü kopyasından (sıkıştırılmış `restaurant.menu`), satırlar anlık görüntü | Müşterinin gönderdiği fiyata güvenilmez, restorana senkron sormak onu kritik yola sokar | — |
+| K9 | `POST /orders` için müşteri kapsamlı `Idempotency-Key` ve istek parmak izi | İçerideki bütün idempotency siparişId'den türer; siparişId'yi üreten isteğin kendisi de tekrar denenebilir olmalı | D2 |
+| K10 | Sistem testleri gerçek container'ları SIGKILL ile öldürür, dış denetçi hüküm verir | "Herhangi bir an çökse de" iddiası ancak gerçekten öldürerek test edilir | Hepsi |
 
 ## 7. Bilinen riskler
 
-- **Yarış durumları** (iptal ile geç onay, iptal ile geç kurye kabulü) şartlı geçişlerle çözülür; ayrıca test edilecek.
+- **Yarış durumları** (iptal ile geç onay, iptal ile geç kurye kabulü) şartlı geçişlerle çözülür; servis testleri ve `ChaosIT` bunları kapsıyor.
 - **Koşulsuz telafi** bankanın "kaldırılacak bloke yok" cevabını hata saymamasını gerektirir.
 - **Platform zararı:** kurye bulunamayan siparişlerde yemek maliyeti platforma kalır; bu iş kararıdır, teknik değil.
